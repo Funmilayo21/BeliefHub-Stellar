@@ -1345,3 +1345,92 @@ body{overscroll-behavior-y:none}
   html{background:var(--paper)}
   .bnav{padding-bottom:max(env(safe-area-inset-bottom,0px),6px)}
 }
+
+/* ============================================================
+   MOBILE COMPACTNESS — Claim page, Claim-spot popup, Turnstile modal
+   Keeps the claim page balanced on phones (no oversized headings,
+   cards, images or spacing) while preserving the desktop layout.
+   ============================================================ */
+@media (max-width: 640px){
+  #view-claim .page-head{padding-block:18px 14px}
+  #view-claim .page-head h1{font-size:clamp(26px,7.2vw,32px);margin-top:8px}
+  #view-claim .page-head .lede{font-size:13px;line-height:1.5;margin-top:8px}
+  #view-claim .page-head .chips{gap:6px;margin-top:12px}
+  #view-claim .page-head .chip-tag{font-size:10.5px;padding:5px 9px}
+  #view-claim .claim-grid{gap:14px;padding-block:12px 20px}
+  #view-claim .card{border-radius:14px}
+  #view-claim .card-head{padding:10px 14px;font-size:11.5px}
+  #view-claim .card-body{padding:14px}
+  #view-claim .step-label{font-size:9.5px;letter-spacing:.12em}
+  #view-claim .step-block{padding-top:14px;margin-top:14px}
+  #view-claim .step-block h3{font-size:17px;line-height:1.25;margin-top:6px}
+  #view-claim .step-block .sub{font-size:12.5px;line-height:1.5;margin-top:6px}
+  #view-claim .picked-project{border-radius:14px;margin-bottom:12px;align-items:flex-start}
+  #view-claim .picked-project::before{border-radius:14px 0 0 14px}
+  #view-claim .picked-project .pp-art{flex:0 0 64px;width:64px;height:64px;align-self:flex-start;border-radius:10px;margin:10px 0 10px 10px;overflow:hidden}
+  #view-claim .picked-project .pp-art .pc-mono{min-height:64px;font-size:24px;border-radius:10px}
+  #view-claim .picked-project .pp-body{padding:10px 12px}
+  #view-claim .picked-project .pp-head{gap:6px 10px}
+  #view-claim .picked-project .pp-head b{font-size:15px;line-height:1.2}
+  #view-claim .picked-project .pp-desc{font-size:12px;margin-top:5px;line-height:1.45}
+  #view-claim .link-btn{font-size:11.5px}
+  #view-claim .req-list{gap:6px;margin-top:8px}
+  #view-claim .req-row{padding:7px 9px;border-radius:10px;gap:8px;font-size:11.5px}
+  #view-claim .req-row .rl{gap:1px;min-width:0}
+  #view-claim .req-row .rl b{font-size:12px}
+  #view-claim .req-row .rl small{font-size:10.5px;line-height:1.35}
+  #view-claim .req-row .rv{font-size:10.5px;white-space:normal;text-align:right}
+  #view-claim .req-note{font-size:11.5px;line-height:1.45;margin-top:8px}
+  #view-claim .req-deadline{font-size:10px;margin-top:8px}
+  #view-claim .picked-project .row .chip{padding:6px 10px;font-size:11px}
+  #view-claim .verify-box{padding:12px;margin-top:12px;border-radius:12px}
+  #view-claim .verify-box p{font-size:12px;margin-top:8px}
+  #view-claim .verify-row{gap:6px;margin-top:10px}
+  #view-claim .input{padding:10px 11px;font-size:13px}
+  #view-claim .btn{padding:10px 16px;font-size:12.5px}
+  #view-claim .btn-lg{padding:12px 18px;font-size:13.5px}
+  #view-claim .side-card{padding:14px;border-radius:14px}
+  #view-claim .side-card h3{font-size:17px}
+  #view-claim .side-card .req-note,#view-claim .side-card .howlist{font-size:12px}
+  #view-claim .tier-item{padding:9px 0}
+  #view-claim .tier-item .t{font-size:16px}
+  #view-claim .tasks{margin-top:8px}
+  #view-claim .task{padding:10px 0;gap:10px;grid-template-columns:26px 1fr}
+  #view-claim .task .num{width:24px;height:24px;font-size:10px}
+  #view-claim .task h4{font-size:13.5px}
+  #view-claim .task .hint{font-size:11.5px}
+  #view-claim .recap div{padding:9px 11px;font-size:12px}
+  #view-claim .recap span{font-size:9.5px}
+  #view-claim .recap b{font-size:11.5px}
+  #view-claim .count-big{font-size:30px}
+  #view-claim .myclaims{padding-block:14px}
+  #view-claim .myclaims h3{font-size:17px}
+  /* claim-spot wallet popup: compact, moderate sizing */
+  #claimSpotModal{padding:14px}
+  #claimSpotModal .cs-modal{max-width:430px;max-height:88vh;padding:18px 16px 16px;border-radius:16px}
+  #claimSpotModal .cs-modal h3{font-size:19px;margin:5px 0 3px}
+  #claimSpotModal .cs-modal .mc-sub{font-size:12px;line-height:1.45;margin-bottom:10px}
+  #claimSpotModal .cs-modal .eyebrow{font-size:9px}
+  #claimSpotModal .verify-row{grid-template-columns:1fr;gap:8px;margin-top:4px}
+  #claimSpotModal .verify-row .btn{width:100%}
+  #claimSpotModal .input{padding:10px 11px;font-size:13px}
+  #claimSpotModal .btn{padding:10px 15px;font-size:12.5px}
+  #claimSpotModal .btn-lg{padding:11px 16px;font-size:13px}
+  #claimSpotModal .verify-box{padding:12px;margin-top:10px}
+  #claimSpotModal .verify-box p{font-size:12px}
+  #claimSpotModal .count-big{font-size:28px}
+  #claimSpotModal .cs-modal .task{padding:9px 0;gap:9px}
+  #claimSpotModal .cs-modal .task h4{font-size:12.5px}
+  #claimSpotModal .cs-modal .task .chip{padding:5px 9px;font-size:11px}
+  #claimSpotModal .cs-modal .task label{font-size:11.5px}
+  #claimSpotModal .cs-modal .req-row{font-size:12px;padding:6px 0}
+  /* Turnstile modal: compact light modal */
+  #turnstileGate{padding:14px}
+  #turnstileGate .ts-card{max-width:340px;padding:20px 16px 16px;border-radius:16px}
+  #turnstileGate .ts-spinner{width:24px;height:24px;margin-bottom:12px}
+  #turnstileGate h1{font-size:17px;margin-bottom:6px}
+  #turnstileGate .ts-sub{font-size:11.5px;line-height:1.45}
+  #turnstileGate .ts-widget-wrap{margin-top:12px;min-height:60px;transform:scale(.92);transform-origin:center top}
+  #turnstileGate .ts-status{font-size:11.5px;margin-top:8px}
+  #turnstileGate .ts-brand{margin-top:10px;padding-top:9px;font-size:9.5px}
+}
