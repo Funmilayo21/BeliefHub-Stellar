@@ -31,7 +31,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://script.google.com" crossorigin>
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
-<link rel="preload" href="app.js?v=20261227-20" as="script">
+<link rel="preload" href="app.js?v=20261227-21" as="script">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css?v=20261227-7">
 <link rel="stylesheet" href="theme.css?v=20261227-2">
@@ -1143,7 +1143,7 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
         <div class="card" id="mgrExportCard" style="margin-top:18px">
           <div class="card-head"><span>Export wallets</span><span class="pct">Google Sheets / CSV</span></div>
           <div class="card-body">
-            <p class="sub">Pick a campaign, category and status, then download its claimant wallet addresses. <b>Export Google Sheets (.xlsx)</b> downloads a real spreadsheet workbook that opens directly in Google Sheets (and Excel) — files are named by project and category, e.g. <b>project-name-GTD-wallets-20261227.xlsx</b>. CSV is also available, e.g. <b>project-name-FCFS-wallets-20261227.csv</b>. When <b>All claimants (ALL)</b> is selected, the export is grouped into a bold <b>GTD Wallets</b> section first, then a <b>FCFS Wallets</b> section below (and <b>Spot Wallets</b> if the project has spot claimants), separated by a blank row. The status filter matches the Admin side (All statuses / Pending / Approved / Removed). By default only the wallet address is exported — tick the boxes to also include Discord ID and/or Discord username.</p>
+            <p class="sub">Pick a campaign, category and status, then create a shareable Google Sheets link for its claimant wallet addresses. <b>Get Google Sheets link</b> creates a spreadsheet in the owner’s Google Drive, shares it <b>anyone with link (view)</b>, and shows a clickable link plus a <b>Copy link</b> button — no spreadsheet file is downloaded. Sheets are named by project and category, e.g. <b>project-name-GTD-wallets-20261227</b>. CSV download is still available, e.g. <b>project-name-FCFS-wallets-20261227.csv</b>. When <b>All claimants (ALL)</b> is selected, the sheet is grouped into a bold <b>GTD Wallets</b> section first, then a <b>FCFS Wallets</b> section below (and <b>Spot Wallets</b> if the project has spot claimants), separated by a blank row. The status filter matches the Admin side (All statuses / Pending / Approved / Removed). By default only the wallet address is exported — tick the boxes to also include Discord ID and/or Discord username.</p>
             <div class="form-grid" style="margin-top:12px">
               <div class="field" style="grid-column:1/-1"><label for="mgrExportProject">Campaign / project</label><select class="input" id="mgrExportProject"></select></div>
               <div class="field" style="grid-column:1/-1"><label for="mgrExportCategory">Category</label><select class="input" id="mgrExportCategory"><option value="all">All claimants (ALL)</option><option value="gtd">GTD only</option><option value="fcfs">FCFS only</option></select></div>
@@ -1154,10 +1154,10 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
               <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer"><input type="checkbox" id="mgrExportDiscordUser" style="width:15px;height:15px;accent-color:var(--sienna)"> Include Discord username</label>
             </div>
             <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
-              <button class="btn btn-dark btn-sm" id="mgrExportXlsBtn" type="button" title="Downloads an .xlsx workbook that opens directly in Google Sheets (filtered by project + category + status; ALL is grouped into GTD / FCFS / Spot sections)">Export Google Sheets (.xlsx)</button>
+              <button class="btn btn-dark btn-sm" id="mgrExportXlsBtn" type="button" title="Creates a Google Sheet in the owner’s Drive, shares it anyone with link, and shows the link (filtered by project + category + status; ALL is grouped into GTD / FCFS / Spot sections)">Get Google Sheets link</button>
               <button class="btn btn-ghost btn-sm" id="mgrExportCsvBtn" type="button" title="Downloads a CSV of the filtered project + category + status (ALL is grouped into GTD / FCFS / Spot sections)">Export CSV</button>
-              <span class="msg" id="mgrExportMsg" style="margin-top:0"></span>
             </div>
+            <div class="msg" id="mgrExportMsg" style="margin-top:10px"></div>
           </div>
         </div>
         <div id="mgrList" class="mgr-list"></div>
@@ -1596,8 +1596,9 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
               <option value="removed">Removed</option>
             </select>
             <button class="btn btn-dark btn-sm" id="adExportCsvBtn" type="button" title="Downloads a CSV of the filtered project + category (GTD / FCFS / ALL) + status with a matching filename (ALL is grouped into GTD / FCFS / Spot sections)">Export CSV</button>
-            <button class="btn btn-ghost btn-sm" id="adExportXlsBtn" type="button" title="Downloads an .xlsx workbook that opens directly in Google Sheets (filtered project + GTD / FCFS / ALL category + status; ALL is grouped into GTD / FCFS / Spot sections)">Export Google Sheets (.xlsx)</button>
+            <button class="btn btn-ghost btn-sm" id="adExportXlsBtn" type="button" title="Creates a Google Sheet in the owner’s Drive, shares it anyone with link, and shows the link (filtered project + GTD / FCFS / ALL category + status; ALL is grouped into GTD / FCFS / Spot sections)">Get Google Sheets link</button>
           </div>
+          <div class="msg" id="adExportMsg" style="margin-top:10px"></div>
           <div class="counter-note" id="adClaimsMeta">0 claims</div>
           <div class="mgr-card" id="adRaffleBox" style="margin-top:16px">
             <span class="eyebrow">Auto-raffle</span>
@@ -1795,7 +1796,7 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
   </div>
 </nav>
 
-<script src="app.js?v=20261227-20"></script>
+<script src="app.js?v=20261227-21"></script>
 <script src="flip3d.js?v=20261227-12" defer></script>
 <script src="sw-init.js?v=20261223-71"></script>
 <div class="bp-overlay" id="beliefPopup" role="dialog" aria-modal="true" aria-live="polite">
