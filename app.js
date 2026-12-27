@@ -3568,6 +3568,12 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   async function verify() {
     if (!selectedProject) { backToProjects(); return; }
     const wallet = C.wallet.value.trim();
+    // All wallet verification results are shown in the popup modal, never inline
+    // on the claim page (unless we are continuing from the popup with a verified wallet).
+    if (!window.__claimFlowContinue && window.__openClaimSpotModal) {
+      window.__openClaimSpotModal({ projectId: selectedProject && selectedProject.id, mode: "claim", wallet: wallet, autoVerify: !!wallet });
+      return;
+    }
     C.wallet.classList.remove("bad", "good");
     setMsg(C.walletMsg, "");
     setMsg(C.walletWarn, "");
@@ -11951,17 +11957,27 @@ async function beliefEvaluateClaim(project, wallet) {
     ownedIds = await fetchSolanaNfts(wallet, String(project.solMint || "").trim());
     balance = ownedIds.length;
   } else {
-    const [balRes, ownRes, usedRes, ptsRes] = await Promise.all([
-      fetchBalance(wallet),
-      fetchOwnedTokenIds(wallet).then((v) => ({ ok: true, v })).catch(() => ({ ok: false, v: null })),
-      fetchUsedTokenIds(project.id).catch(() => new Set()),
-      computeStakingPoints(wallet).catch(() => ({ points: 0, staked: 0 }))
+    // Read balance + points in parallel first; only scan owned token IDs when the
+    // wallet actually holds NFTs (fast result for 0-balance wallets).
+    const [balRes, ptsRes, flipRes] = await Promise.all([
+      fetchBalanceRpc(wallet, CONFIG.contract),
+      computeStakingPoints(wallet).catch(() => ({ points: 0, staked: 0 })),
+      computeFlipPointsNet(wallet).catch(() => ({ net: 0 }))
     ]);
     balance = balRes;
-    if (ownRes.ok) ownedIds = ownRes.v; else { ownedIds = null; tokensReliable = false; }
-    usedTokens = usedRes || new Set();
     ptsInfo = ptsRes || { points: 0, staked: 0 };
-    try { flipPtsNet = (await computeFlipPointsNet(wallet)).net || 0; } catch (e) { flipPtsNet = 0; }
+    flipPtsNet = (flipRes && flipRes.net) || 0;
+    if (balance > 0) {
+      const [ownRes, usedRes] = await Promise.all([
+        fetchOwnedTokenIds(wallet).then((v) => ({ ok: true, v })).catch(() => ({ ok: false, v: null })),
+        fetchUsedTokenIds(project.id).catch(() => new Set())
+      ]);
+      if (ownRes.ok) ownedIds = ownRes.v; else { ownedIds = null; tokensReliable = false; }
+      usedTokens = usedRes || new Set();
+    } else {
+      ownedIds = [];
+      tokensReliable = true;
+    }
   }
   const eligibleIds = tokensReliable ? ownedIds.filter((id) => !usedTokens.has(String(id))) : [];
   const heldCount = tokensReliable ? ownedIds.length : balance;
@@ -12007,6 +12023,16 @@ async function beliefEvaluateClaim(project, wallet) {
   } else {
     msg += "An FCFS spot needs at least <b>" + th.fcfs + "</b> eligible BELIEF" + (th.fcfs - count > 0 ? " — <b>" + (th.fcfs - count) + "</b> more" : "") + " — or <b>" + th.gtd + "+</b> for a guaranteed (GTD) spot.";
     if (Number(project.fcfsPoints) > 0) msg += " Staking/flip points: <b>" + project.fcfsPoints + "</b> qualifies for FCFS" + (Number(project.gtdPoints) > 0 ? " and <b>" + project.gtdPoints + "</b> for GTD" : "") + ".";
+  }
+  // Burn-to-qualify option details (standalone burn, no need to hold the rest).
+  if (!isSol) {
+    const fb = pmode !== "gtd" ? burnRequirement(project, th.fcfs) : null;
+    const gb = pmode !== "fcfs" && pmode !== "spot" ? burnRequirement(project, th.gtd) : null;
+    const sb = pmode === "spot" ? burnRequirement(project, th.spot) : null;
+    if (sb) msg += " Burn option (" + sb.pct + "%): burn <b>" + sb.burn + "</b> BELIEF to qualify for Spot (no need to hold the rest).";
+    else if (fb && gb) msg += " Burn option (" + fb.pct + "%): burn <b>" + fb.burn + "</b> BELIEF to qualify for FCFS (no need to hold the rest), or burn <b>" + gb.burn + "</b> for GTD.";
+    else if (fb) msg += " Burn option (" + fb.pct + "%): burn <b>" + fb.burn + "</b> BELIEF to qualify for FCFS (no need to hold the rest).";
+    else if (gb) msg += " Burn option (" + gb.pct + "%): burn <b>" + gb.burn + "</b> BELIEF to qualify for GTD (no need to hold the rest).";
   }
   return { eligible: false, badge: "Not eligible", reasonHtml: msg, spots: spots };
 }
@@ -12068,6 +12094,7 @@ async function beliefEvaluateClaim(project, wallet) {
     void M.offsetWidth;
     M.classList.add("on");
     setTimeout(function () { const i = $id("csWalletInput"); if (i && !i.value) { try { i.focus(); } catch (e) {} } }, 20);
+    if (opts.autoVerify && inp && inp.value.trim()) setTimeout(function () { verify(); }, 40);
   }
   function close() {
     M.classList.remove("on");
@@ -12268,6 +12295,23 @@ async function beliefEvaluateClaim(project, wallet) {
       if (currentRoute === "claim" && !window.__claimFlowContinue && !M.classList.contains("on")) open({ mode: "claim" });
     } catch (e) {}
   }, 0);
+  // Once backend settings arrive, point the open popup at the current live project
+  // (e.g. MONKEY SYNDICATE) instead of the static default.
+  if (typeof loadSettings === "function") {
+    Promise.resolve().then(function () { return loadSettings(true); }).then(function () {
+      if (!M.classList.contains("on") || cs.mode !== "claim" || cs.result) return;
+      const list = currentProjects();
+      const live = list.filter(function (p) { return projectStatus(p) === "live"; });
+      if (!live.length) return;
+      const cur = cs.project && live.find(function (p) { return p.id === cs.project.id; });
+      const next = cur || live[0];
+      if (next && (!cs.project || next.id !== cs.project.id)) {
+        cs.project = next;
+        const t = $id("csTitle");
+        if (t) t.textContent = "Claim your spot · " + next.name;
+      }
+    }).catch(function () {});
+  }
 })();
 
 /* ==========================================================
