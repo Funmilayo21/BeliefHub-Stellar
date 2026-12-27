@@ -7044,6 +7044,55 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
   }
 
+  /* ---------- GTD / FCFS classification (Admin only) ----------
+     Determines a claim's category from the project's own requirements and the
+     claimant's verified NFT count / points. Used when a claim record has no
+     stored tier (or is still marked "spot" on a GTD/FCFS project). */
+  function adClaimCategory(c) {
+    if (!c) return "spot";
+    const t = String(c.tier || "").toLowerCase();
+    if (t === "gtd" || t === "fcfs" || t === "spot") {
+      if (t !== "spot" || c.tierChosen) return t;
+    }
+    const list = (adSettings && Array.isArray(adSettings.projects)) ? adSettings.projects : [];
+    const p = list.find((x) => x && String(x.id || "") === String(c.project || "belief"));
+    const mode = projectSpotMode(p || {});
+    if (mode === "spot") return "spot";
+    if (mode === "gtd") return "gtd";
+    if (mode === "fcfs") return "fcfs";
+    const th = projectThresholds(p || {});
+    const n = Number(c.nftCount) || 0;
+    const pts = Number(c.points) || 0;
+    const gtdPts = Number(p && p.gtdPoints) || 0;
+    const fcfsPts = Number(p && p.fcfsPoints) || 0;
+    if (n >= th.gtd || (gtdPts > 0 && pts >= gtdPts)) return "gtd";
+    if (n >= th.fcfs || (fcfsPts > 0 && pts >= fcfsPts)) return "fcfs";
+    // A submitted claim was eligible at claim time; fall back to FCFS rather than "Spot".
+    return t === "gtd" ? "gtd" : "fcfs";
+  }
+  async function adAutoClassifyClaims() {
+    let changed = 0;
+    const updates = [];
+    (adClaims || []).forEach((c) => {
+      if (!c || c.tierChosen) return;
+      const cat = adClaimCategory(c);
+      if (cat !== c.tier) {
+        c.tier = cat;
+        changed++;
+        updates.push(c);
+      }
+    });
+    if (!changed) return;
+    writeLocal(K_CLAIMS, adClaims);
+    if (!CONFIG.endpoint) return;
+    // Persist the automatic classification so it survives an admin refresh.
+    for (const c of updates) {
+      try {
+        await postToBackend({ action: "updateClaim", token: adminToken(), wallet: c.wallet, project: c.project || "belief", id: c.claimId || c.id || "", status: c.status, tier: c.tier });
+      } catch (e) { /* keep local classification if backend rejects */ }
+    }
+  }
+
   function normalizeClaims(arr) {
     if (!Array.isArray(arr)) return [];
     return arr.map((c, i) => ({
@@ -7054,6 +7103,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       nftCount: Number(c.nftCount != null ? c.nftCount : c.count) || 0,
       tier: String(c.tier || "").toLowerCase(),
       tierChosen: (String(c.tierChosen || "") === "1" || c.tierChosen === true || c.tierChosen === "true"),
+      points: Number(c.points) || 0,
+      burnCount: Number(c.burnCount) || 0,
       status: String(c.status || "pending").toLowerCase(),
       tasks: Array.isArray(c.tasks) ? c.tasks.join(", ") : String(c.tasks || ""),
       source: c.source || "",
@@ -7072,7 +7123,9 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         const r = await adminApi({ action: "listClaims" });
         if (r && r.ok && Array.isArray(r.claims)) {
           adClaims = normalizeClaims(r.claims);
+          await adAutoClassifyClaims();
           writeLocal(K_CLAIMS, adClaims);
+          adPopulateProjectFilter();
           if (typeof adPopulateRaffleProjects === "function") adPopulateRaffleProjects();
           return;
         }
@@ -7082,16 +7135,35 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       }
     }
     adClaims = normalizeClaims(readLocal(K_CLAIMS, []));
+    await adAutoClassifyClaims();
+    adPopulateProjectFilter();
+  }
+
+  function adPopulateProjectFilter() {
+    const sel = $("#adProjectFilter");
+    if (!sel) return;
+    const cur = sel.value;
+    const map = {};
+    const list = (adSettings && Array.isArray(adSettings.projects)) ? adSettings.projects : [];
+    list.forEach((p) => { if (p && p.id) map[p.id] = p.name || p.id; });
+    (adClaims || []).forEach((c) => {
+      const pid = c.project || "belief";
+      if (!map[pid]) map[pid] = c.projectName || pid;
+    });
+    sel.innerHTML = '<option value="">All projects</option>' + Object.keys(map).map((id) => '<option value="' + esc(id) + '">' + esc(map[id]) + '</option>').join("");
+    if (cur && map[cur]) sel.value = cur;
   }
 
   function filteredClaims() {
     const q = $("#adSearchInput").value.trim().toLowerCase();
     const tf = $("#adTierFilter").value;
+    const pf = $("#adProjectFilter") ? $("#adProjectFilter").value : "";
     const sf = $("#adStatusFilter").value;
     return adClaims.filter((c) => {
-      if (tf && c.tier !== tf) return false;
+      if (tf && adClaimCategory(c) !== tf) return false;
+      if (pf && String(c.project || "belief") !== String(pf)) return false;
       if (sf && c.status !== sf) return false;
-      if (q && !(String(c.xHandle).toLowerCase().includes(q) || String(c.wallet).toLowerCase().includes(q))) return false;
+      if (q && !(String(c.xHandle).toLowerCase().includes(q) || String(c.wallet).toLowerCase().includes(q) || String(c.projectName || c.project || "").toLowerCase().includes(q))) return false;
       return true;
     }).sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
   }
@@ -7114,18 +7186,18 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   }
   function adTierCell(c) {
     const pt = adProjectTiers(c.project);
+    const cat = adClaimCategory(c);
     if (pt.spot) return '<span class="tier-pill spot">SPOT</span>';
     const single = pt.gtd && !pt.fcfs ? "gtd" : (!pt.gtd && pt.fcfs ? "fcfs" : "");
     if (single) return '<span class="tier-pill ' + single + '">' + single.toUpperCase() + '</span>';
-    const chosen = !!c.tierChosen;
-    const label = chosen ? String(c.tier || "").toUpperCase() : "Spot";
-    return '<button class="tier-pick-btn' + (chosen ? " chosen " + esc(c.tier) : "") + '" type="button" data-ad-tier="1" data-claim-id="' + esc(c.claimId || c.id || "") + '" data-wallet="' + esc(c.wallet) + '" data-project="' + esc(c.project || "") + '">' + esc(label) + '</button>';
+    const label = cat === "gtd" ? "GTD" : cat === "fcfs" ? "FCFS" : "SPOT";
+    return '<button class="tier-pick-btn' + (cat === "gtd" || cat === "fcfs" ? " chosen " + esc(cat) : "") + '" type="button" data-ad-tier="1" data-claim-id="' + esc(c.claimId || c.id || "") + '" data-wallet="' + esc(c.wallet) + '" data-project="' + esc(c.project || "") + '">' + esc(label) + '</button>';
   }
   function adClaimKey(c) {
     return String(c.claimId || c.id || (String(c.wallet || "") + "|" + String(c.project || "belief")));
   }
   function adClaimSig(c) {
-    return [c.status || "", c.tier || "", c.tierChosen || "", c.xHandle || "", c.wallet || "", c.nftCount || "", c.chain || "", c.timestamp || ""].join("|");
+    return [c.status || "", c.tier || "", c.tierChosen || "", c.xHandle || "", c.wallet || "", c.nftCount || "", c.points || 0, c.chain || "", c.timestamp || "", c.project || ""].join("|");
   }
   function adClaimRowHtml(c) {
     const status = ["pending", "approved", "removed"].indexOf(c.status) >= 0 ? c.status : "pending";
@@ -7138,8 +7210,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       '<td class="wallet" title="' + walletEsc + '">' + (c.chain === "solana" ? '<span class="tier-pill spot" style="margin-right:6px">SOL</span>' : '<span class="tier-pill" style="margin-right:6px">EVM</span>') + esc(c.wallet) + '</td>' +
       '<td><b>' + esc(c.nftCount) + '</b></td>' +
       '<td>' + adTierCell(c) + '</td>' +
-      '<td><span class="status-pill ' + status + '">' + (status === "approved" ? "Approved · " + esc(c.tier ? c.tier.toUpperCase() : "—") : status) + '</span>' +
-        (status === "approved" ? '<span class="approved-badge">Approved for ' + esc(c.tier ? c.tier.toUpperCase() : "spot") + '</span>' : '') + '</td>' +
+      '<td><span class="status-pill ' + status + '">' + (status === "approved" ? "Approved · " + esc((adClaimCategory(c) || "").toUpperCase()) : status) + '</span>' +
+        (status === "approved" ? '<span class="approved-badge">Approved for ' + esc(adClaimCategory(c).toUpperCase()) + '</span>' : '') + '</td>' +
       '<td><div class="row-actions">' +
         '<button class="btn btn-ghost btn-sm" type="button" data-status="approved" data-wallet="' + walletEsc + '"' + idAttr + (status === "approved" ? " disabled" : "") + '>Approve</button>' +
         '<button class="btn btn-ghost btn-sm" type="button" data-status="removed" data-wallet="' + walletEsc + '"' + idAttr + (status === "removed" ? " disabled" : "") + '>Remove</button>' +
@@ -7211,7 +7283,9 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         const r = await adminApi({ action: "listClaims" });
         if (r && r.ok && Array.isArray(r.claims)) {
           adClaims = normalizeClaims(r.claims);
+          await adAutoClassifyClaims();
           writeLocal(K_CLAIMS, adClaims);
+          adPopulateProjectFilter();
           if (typeof adPopulateRaffleProjects === "function") adPopulateRaffleProjects();
           adPatchAllClaimRows();
           return;
@@ -7222,6 +7296,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       }
     }
     adClaims = normalizeClaims(readLocal(K_CLAIMS, []));
+    await adAutoClassifyClaims();
+    adPopulateProjectFilter();
     adPatchAllClaimRows();
   }
   async function adPickTierFor(claimId, wallet, project) {
@@ -7735,10 +7811,41 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const list = (adSettings && Array.isArray(adSettings.projects)) ? adSettings.projects : [];
     const p = list.find((x) => x && String(x.id || "") === String(pid || ""));
     const mode = projectSpotMode(p || {});
-    const opts = mode === "spot" ? [["spot", "Spot"]] : mode === "gtd" ? [["gtd", "GTD"]] : mode === "fcfs" ? [["fcfs", "FCFS"]] : [["gtd", "GTD"], ["fcfs", "FCFS"]];
+    const opts = mode === "spot"
+      ? [["spot", "All Claimants"], ["all", "All Claimants"]]
+      : mode === "gtd"
+        ? [["gtd", "GTD Only"], ["all", "All Claimants"]]
+        : mode === "fcfs"
+          ? [["fcfs", "FCFS Only"], ["all", "All Claimants"]]
+          : [["gtd", "GTD Only"], ["fcfs", "FCFS Only"], ["all", "All Claimants"]];
     const cur = sel.value;
     sel.innerHTML = opts.map((o) => '<option value="' + o[0] + '">' + o[1] + '</option>').join("");
     if (opts.some((o) => o[0] === cur)) sel.value = cur;
+  }
+  function adShuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  async function adRaffleAllLocal(project, count) {
+    // Pick random pending claimants across both GTD and FCFS for this project only.
+    const pool = adClaims.filter((c) => String(c.project || "belief") === String(project) && String(c.status || "pending") === "pending");
+    const picked = adShuffle(pool).slice(0, count);
+    for (const c of picked) {
+      const cat = adClaimCategory(c);
+      c.status = "approved";
+      if (cat === "gtd" || cat === "fcfs") { c.tier = cat; }
+      try {
+        if (CONFIG.endpoint) {
+          await postToBackend({ action: "updateClaim", token: adminToken(), wallet: c.wallet, project: c.project || "belief", id: c.claimId || c.id || "", status: "approved", tier: cat });
+        }
+      } catch (e) {}
+    }
+    writeLocal(K_CLAIMS, adClaims);
+    return picked.map((c) => ({ xHandle: c.xHandle || "", wallet: c.wallet || "", tier: adClaimCategory(c), project: c.project || "belief", projectName: c.projectName || "" }));
   }
   let _adRaffleLast = [];
   async function adRaffle() {
@@ -7751,25 +7858,38 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const project = $("#adRaffleProject") ? $("#adRaffleProject").value : "belief";
     const tier = $("#adRaffleTier") ? $("#adRaffleTier").value : "gtd";
     const count = Math.max(1, Math.floor(Number($("#adRaffleCount") ? $("#adRaffleCount").value : 1) || 1));
-    if (!CONFIG.endpoint) {
-      if (msg) { msg.className = "msg show err"; msg.textContent = "Auto-raffle needs the connected Apps Script backend."; }
-      return;
-    }
+    const projectSel = $("#adRaffleProject");
+    const projectName = projectSel && projectSel.options[projectSel.selectedIndex] ? projectSel.options[projectSel.selectedIndex].textContent : project;
+    const tierLabel = tier === "all" ? "All Claimants" : tier === "gtd" ? "GTD Only" : tier === "fcfs" ? "FCFS Only" : "Spot";
     const btn = $("#adRaffleBtn");
     if (btn) { btn.disabled = true; btn.textContent = "Picking…"; }
     try {
-      const r = await adminApi({ action: "raffleProject", project: project, tier: tier, count: count });
-      if (!r || !r.ok) {
-        if (msg) { msg.className = "msg show err"; msg.textContent = (r && r.error) || "Couldn’t pick winners."; }
-        return;
+      let picked = [];
+      let requested = count;
+      if (tier === "all" || tier === "spot") {
+        // All Claimants: pick across every pending claimant of the selected project only.
+        picked = await adRaffleAllLocal(project, count);
+      } else {
+        if (!CONFIG.endpoint) {
+          picked = await adRaffleAllLocal(project, count);
+          picked = picked.filter((w) => String(w.tier || "").toLowerCase() === tier);
+        } else {
+          const r = await adminApi({ action: "raffleProject", project: project, tier: tier, count: count });
+          if (!r || !r.ok) {
+            if (msg) { msg.className = "msg show err"; msg.textContent = (r && r.error) || "Couldn’t pick winners."; }
+            return;
+          }
+          picked = (r.picked || []).filter((w) => !w.project || String(w.project) === String(project));
+          requested = r.requested || count;
+        }
       }
-      _adRaffleLast = r.picked || [];
-      const lines = _adRaffleLast.map((w, i) => (i + 1) + ". " + (w.xHandle || "—") + " · " + shortAddr(String(w.wallet || "")));
+      _adRaffleLast = picked;
+      const lines = _adRaffleLast.map((w, i) => (i + 1) + ". " + (w.xHandle || "—") + " · " + shortAddr(String(w.wallet || "")) + (w.tier ? " · " + String(w.tier).toUpperCase() : ""));
       if (out) out.innerHTML = lines.map((l) => '<div>' + esc(l) + '</div>').join("");
       if (copyBtn) copyBtn.hidden = !_adRaffleLast.length;
-      const note = r.pickedCount < r.requested ? " (only " + r.pickedCount + " of " + r.requested + " available)" : "";
-      if (msg) { msg.className = "msg show ok"; msg.textContent = "Picked " + r.pickedCount + " " + String(r.tier || tier).toUpperCase() + " winner" + (r.pickedCount === 1 ? "" : "s") + note + "."; }
-      if (window.BeliefPopup) BeliefPopup.show({ type: "win", title: "Winners picked!", message: "Picked " + r.pickedCount + " " + String(r.tier || tier).toUpperCase() + " winner" + (r.pickedCount === 1 ? "" : "s") + " for " + project + note + ".\n" + _adRaffleLast.map((w) => (w.xHandle || "—") + " · " + shortAddr(String(w.wallet || ""))).join("\n"), sound: "claim", stay: true });
+      const note = _adRaffleLast.length < requested ? " (only " + _adRaffleLast.length + " of " + requested + " available)" : "";
+      if (msg) { msg.className = "msg show ok"; msg.textContent = "Picked " + _adRaffleLast.length + " " + tierLabel + " winner" + (_adRaffleLast.length === 1 ? "" : "s") + " for " + projectName + note + "."; }
+      if (window.BeliefPopup) BeliefPopup.show({ type: "win", title: "Winners picked!", message: "Picked " + _adRaffleLast.length + " " + tierLabel + " winner" + (_adRaffleLast.length === 1 ? "" : "s") + " for " + projectName + note + ".\n" + _adRaffleLast.map((w) => (w.xHandle || "—") + " · " + shortAddr(String(w.wallet || ""))).join("\n"), sound: "claim", stay: true });
       await adRefreshClaimsSoft();
     } catch (e) {
       if (msg) { msg.className = "msg show err"; msg.textContent = (e && e.message) || "Couldn’t pick winners."; }
@@ -7793,6 +7913,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     await adLoadDiscordSettings();
     await adRefreshDiscordConnection(true);
     await adLoadClaims();
+    adPopulateProjectFilter();
     renderClaims();
     adPopulateRaffleProjects();
     await adLoadFlips();
@@ -8223,9 +8344,11 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     if (!btn) return;
     setClaimStatus(btn.dataset.wallet, btn.dataset.status, btn.dataset.project, btn.dataset.claimId);
   });
-  ["#adSearchInput", "#adTierFilter", "#adStatusFilter"].forEach((sel) => {
-    $(sel).addEventListener("input", renderClaims);
-    $(sel).addEventListener("change", renderClaims);
+  ["#adSearchInput", "#adTierFilter", "#adProjectFilter", "#adStatusFilter"].forEach((sel) => {
+    const el = $(sel);
+    if (!el) return;
+    el.addEventListener("input", renderClaims);
+    el.addEventListener("change", renderClaims);
   });
   $("#adRefreshClaimsBtn").addEventListener("click", async () => {
     await adRefreshClaimsSoft();
