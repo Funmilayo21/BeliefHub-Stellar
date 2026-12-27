@@ -1,13 +1,13 @@
 /* ==========================================================
-   BELIEF — Spin Quest prize wheel (single game)
+   BELIEF — Fortune Spin prize wheel (single game)
    Replaces the old four-game layer. Front-end only.
    All outcomes still come from the existing handlers:
      Points mode -> #flPointsBtn (backend flipPoints)
      NFT mode    -> #flNftBtn    (FlipVault / treasury flow)
-   This file adds: the BELIEF Spin Quest hub card, fullscreen
-   wheel overlay, Points/NFT mode toggle (wheel contents change
-   with the mode), wager stepper, sound, vibration, result popup,
-   and routing glue for /flip and /flip/wheel (+ aliases).
+   This file adds: the Fortune Spin hub card, fullscreen wheel
+   overlay, Points/NFT mode toggle (wheel contents change with the
+   mode), wager stepper, game sounds, vibration, result popup, and
+   routing glue for /flip and /flip/wheel (+ aliases).
    ========================================================== */
 (function beliefFlip3D() {
   var S = {
@@ -39,7 +39,9 @@
     prevNftMsg: "",
     prevPtsMsg: "",
     prevPtsResult: "",
-    countdownIv: 0
+    countdownIv: 0,
+    minSpinMs: 10000,
+    landMs: 2200
   };
 
   var ART = ["art-1.jpeg", "art-2.jpeg", "art-3.jpeg", "art-4.jpeg", "art-5.jpeg", "art-6.jpeg", "art-7.jpeg", "art-8.jpeg"];
@@ -48,8 +50,8 @@
   var SEG_DEG = 360 / SEG_COUNT;
   var FACE_R = 178;
   var CX = 200, CY = 200;
-  var MIN_SPIN_MS = 1800;
-  var LAND_MS = 2100;
+  var DEFAULT_MIN_SPIN_MS = 10000;
+  var DEFAULT_LAND_MS = 2200;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -66,6 +68,50 @@
   function sfx(name) {
     try { if (window.BeliefSound && typeof window.BeliefSound.play === "function") window.BeliefSound.play(name); } catch (e) {}
   }
+  /* Game sounds: Web Audio whoosh/ticks/land clunk, plus existing win/lose/claim/click files. */
+  var actx = null;
+  function ac() {
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (actx && actx.state === "suspended") actx.resume();
+      return actx;
+    } catch (e) { return null; }
+  }
+  function canPlay() { return S.sound && !soundMuted(); }
+  function tone(freq, dur, type, vol, slideTo) {
+    if (!canPlay()) return;
+    var c = ac(); if (!c) return;
+    try {
+      var o = c.createOscillator(), g = c.createGain();
+      o.type = type || "sine";
+      o.frequency.setValueAtTime(freq, c.currentTime);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, c.currentTime + dur);
+      g.gain.setValueAtTime(vol || 0.05, c.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+      o.connect(g); g.connect(c.destination);
+      o.start(); o.stop(c.currentTime + dur + 0.02);
+    } catch (e) {}
+  }
+  function noise(dur, vol, freqFrom, freqTo) {
+    if (!canPlay()) return;
+    var c = ac(); if (!c) return;
+    try {
+      var n = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+      for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+      var s = c.createBufferSource(); s.buffer = buf;
+      var f = c.createBiquadFilter(); f.type = "bandpass";
+      f.frequency.setValueAtTime(freqFrom || 700, c.currentTime);
+      if (freqTo) f.frequency.exponentialRampToValueAtTime(freqTo, c.currentTime + dur);
+      var g = c.createGain();
+      g.gain.setValueAtTime(vol || 0.05, c.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+      s.connect(f); f.connect(g); g.connect(c.destination);
+      s.start();
+    } catch (e) {}
+  }
+  function sfxSpinStart() { if (!canPlay()) return; noise(0.55, 0.075, 420, 2600); tone(160, 0.5, "triangle", 0.05, 760); }
+  function sfxTick() { if (!canPlay()) return; tone(1250, 0.035, "triangle", 0.028, 900); }
+  function sfxLand() { if (!canPlay()) return; tone(140, 0.18, "square", 0.06, 80); tone(880, 0.22, "sine", 0.05, 520); }
   function vibrate(ms) {
     try { if (S.vib && navigator.vibrate) navigator.vibrate(ms || 15); } catch (e) {}
   }
@@ -143,18 +189,26 @@
 .f3d-history .flip-row small{display:block;color:#FFD0B0;font-family:var(--mono),monospace;font-size:10px;letter-spacing:.03em;margin-top:2px}
 .f3d-history .token-empty{color:#FFD0B0;font-size:12px}
 
-/* ---------- fullscreen Spin Quest overlay ---------- */
+/* ---------- fullscreen Fortune Spin overlay ---------- */
 .f3d-game{display:none}
-.f3d-game.on{display:flex;position:fixed;inset:0;z-index:9999;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden;justify-content:center;align-items:stretch;color:#FFF4DC;font-family:var(--body),system-ui,sans-serif;background:radial-gradient(130% 72% at 50% 0%,#981628 0%,#5A0B16 40%,#2A0508 74%,#1A0305 100%)}
+.f3d-game.on{display:flex;position:fixed;inset:0;z-index:9999;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden;justify-content:center;align-items:stretch;color:#FFF4DC;font-family:var(--body),system-ui,sans-serif;background:radial-gradient(120% 62% at 50% -8%,#C92440 0%,#8E1224 24%,#5A0B16 48%,#32060C 74%,#190305 100%)}
 .f3d-game.on *{box-sizing:border-box}
-.f3d-deco{position:absolute;inset:0;pointer-events:none;background:
-  radial-gradient(260px 180px at 7% 16%,rgba(255,196,90,.20),transparent 70%),
-  radial-gradient(260px 180px at 93% 20%,rgba(255,196,90,.18),transparent 70%),
-  radial-gradient(420px 280px at 50% 112%,rgba(255,130,60,.24),transparent 70%),
-  repeating-linear-gradient(45deg,rgba(255,215,106,.045) 0 2px,transparent 2px 22px),
-  repeating-linear-gradient(-45deg,rgba(255,215,106,.045) 0 2px,transparent 2px 22px)}
-.f3d-deco::before{content:"";position:absolute;left:0;right:0;top:0;height:120px;background:radial-gradient(60% 100% at 50% 0%,rgba(255,215,106,.20),transparent 76%)}
-.f3d-deco::after{content:"";position:absolute;left:0;right:0;bottom:0;height:150px;background:linear-gradient(180deg,transparent,rgba(10,1,3,.55))}
+.f3d-game.on::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;box-shadow:inset 0 0 120px rgba(0,0,0,.55),inset 0 0 0 2px rgba(255,215,106,.14)}
+.f3d-deco{position:absolute;inset:0;pointer-events:none;overflow:hidden;background:
+  radial-gradient(300px 200px at 6% 14%,rgba(255,205,110,.26),transparent 70%),
+  radial-gradient(300px 200px at 94% 18%,rgba(255,205,110,.24),transparent 70%),
+  radial-gradient(520px 320px at 50% 112%,rgba(255,140,60,.30),transparent 72%),
+  radial-gradient(360px 300px at 50% 42%,rgba(255,225,150,.12),transparent 72%),
+  repeating-linear-gradient(45deg,rgba(255,215,106,.04) 0 2px,transparent 2px 22px),
+  repeating-linear-gradient(-45deg,rgba(255,215,106,.04) 0 2px,transparent 2px 22px)}
+.f3d-deco::before{content:"";position:absolute;left:0;right:0;top:0;height:150px;background:radial-gradient(62% 100% at 50% 0%,rgba(255,225,150,.30),transparent 76%)}
+.f3d-deco::after{content:"";position:absolute;left:0;right:0;bottom:0;height:190px;background:linear-gradient(180deg,transparent,rgba(10,1,3,.62))}
+.f3d-marks{position:absolute;inset:0;opacity:.085;background-image:url(img-1.jpeg);background-size:138px 138px;background-repeat:repeat;filter:sepia(.5) saturate(.7);-webkit-mask-image:linear-gradient(180deg,transparent 0%,#000 18%,#000 72%,transparent 100%);mask-image:linear-gradient(180deg,transparent 0%,#000 18%,#000 72%,transparent 100%)}
+.f3d-rays{position:absolute;left:50%;top:44%;width:170vmax;height:170vmax;transform:translate(-50%,-50%);background:repeating-conic-gradient(from 0deg,rgba(255,225,150,.14) 0deg 6deg,transparent 6deg 17deg);-webkit-mask-image:radial-gradient(circle,rgba(0,0,0,.95) 0%,rgba(0,0,0,.6) 24%,transparent 58%);mask-image:radial-gradient(circle,rgba(0,0,0,.95) 0%,rgba(0,0,0,.6) 24%,transparent 58%);animation:f3dRays 70s linear infinite;opacity:.9}
+@keyframes f3dRays{to{transform:translate(-50%,-50%) rotate(360deg)}}
+.f3d-sparks{position:absolute;inset:0;overflow:hidden}
+.f3d-spark{position:absolute;display:block;border-radius:50%;background:#FFE9A8;box-shadow:0 0 10px 2px rgba(255,215,106,.85);opacity:0;animation:f3dSpark 3.4s ease-in-out infinite}
+@keyframes f3dSpark{0%,100%{opacity:0;transform:scale(.35)}45%{opacity:.95;transform:scale(1.15)}}
 .f3d-shell{position:relative;z-index:2;display:flex;flex-direction:column;width:100%;max-width:540px;height:100%;padding:calc(8px + env(safe-area-inset-top,0px)) 14px calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
 .f3d-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;padding-top:2px}
 .f3d-round{appearance:none;width:36px;height:36px;border-radius:50%;border:1.5px solid rgba(255,215,106,.55);background:linear-gradient(180deg,rgba(120,20,32,.92),rgba(60,8,14,.92));color:#FFF0C8;display:grid;place-items:center;cursor:pointer;font-size:16px;font-weight:800;box-shadow:0 4px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.12);flex:0 0 auto;line-height:1;padding:0;font-family:inherit}
@@ -168,21 +222,17 @@
 .f3d-h1{font-family:var(--display),"Arial Black",sans-serif;font-weight:900;font-size:clamp(25px,7vw,33px);letter-spacing:-.01em;color:#D6FF3D;text-shadow:0 2px 0 #6B8E0A,0 0 18px rgba(214,255,61,.45),0 4px 10px rgba(0,0,0,.5);margin-top:1px;white-space:nowrap}
 .f3d-ends{font-size:10.5px;color:#FFD9A8;margin-top:3px;letter-spacing:.02em;font-weight:600}
 .f3d-ends b{font-family:var(--mono),monospace;color:#FFE9B8}
-.f3d-balcard{flex:0 0 auto;background:linear-gradient(180deg,rgba(98,15,26,.95),rgba(56,7,13,.95));border:1px solid rgba(255,215,106,.3);border-radius:18px;padding:9px 12px 8px;box-shadow:0 10px 24px -12px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.07);position:relative}
-.f3d-balrow{display:flex;align-items:center;gap:8px}
-.f3d-coin{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#FFF1B8,#FFD257 45%,#D38B1E 100%);border:2px solid #FFF3C8;box-shadow:0 2px 6px rgba(0,0,0,.4),inset 0 0 0 2px rgba(126,74,8,.5);flex:0 0 auto}
-.f3d-coin b{font-family:var(--display),Georgia,serif;font-size:14px;font-weight:900;color:#6B2A06;line-height:1}
+.f3d-balstrip{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-radius:999px;background:linear-gradient(180deg,rgba(98,15,26,.9),rgba(56,7,13,.9));border:1px solid rgba(255,215,106,.3);box-shadow:0 8px 18px -12px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.07);position:relative}
+.f3d-balleft{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.f3d-coin{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#FFF1B8,#FFD257 45%,#D38B1E 100%);border:2px solid #FFF3C8;box-shadow:0 2px 6px rgba(0,0,0,.4),inset 0 0 0 2px rgba(126,74,8,.5);flex:0 0 auto}
+.f3d-coin b{font-family:var(--display),Georgia,serif;font-size:13px;font-weight:900;color:#6B2A06;line-height:1}
 .f3d-coin.sm{width:16px;height:16px;border-width:1.5px}
 .f3d-coin.sm b{font-size:9px}
-.f3d-balnum{font-family:var(--mono),monospace;font-size:clamp(20px,6vw,26px);font-weight:800;color:#FFF6E0;letter-spacing:-.02em;line-height:1}
-.f3d-collect{margin-left:auto;border-radius:999px;padding:7px 16px;font-weight:800;font-size:11.5px;color:#FFE9C0;background:rgba(255,255,255,.08);border:1px solid rgba(255,215,106,.22);opacity:.65;cursor:default;font-family:inherit}
-.f3d-progrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:10.5px;color:#FFD9B8;font-weight:600}
-.f3d-progrow b{color:#FFF3D0}
-.f3d-goal{display:inline-flex;align-items:center;gap:4px;padding:1px 7px 1px 2px;border-radius:999px;background:rgba(255,215,106,.14);border:1px solid rgba(255,215,106,.35);font-family:var(--mono),monospace;font-size:10px;color:#FFE9B8;white-space:nowrap}
-.f3d-prog{height:9px;border-radius:999px;background:rgba(0,0,0,.38);border:1px solid rgba(255,215,106,.22);overflow:hidden;margin-top:5px;box-shadow:inset 0 1px 3px rgba(0,0,0,.5)}
-.f3d-prog i{display:block;height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#FF9A3D,#FFD257 55%,#FFF1B8);box-shadow:0 0 10px rgba(255,210,87,.7);transition:width .5s ease}
-.f3d-balmeta{display:flex;justify-content:space-between;margin-top:4px;font-size:9.5px;color:#E8BFA8;letter-spacing:.03em;text-transform:uppercase;font-weight:700}
-.f3d-balmeta b{color:#FFE9B8}
+.f3d-balnum{font-family:var(--mono),monospace;font-size:18px;font-weight:800;color:#FFF6E0;letter-spacing:-.02em;line-height:1}
+.f3d-balunit{font-size:10px;color:#FFD0A8;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+.f3d-balright{display:inline-flex;align-items:center;gap:8px;font-size:10px;color:#FFE0C0;text-transform:uppercase;letter-spacing:.05em;font-weight:700;white-space:nowrap}
+.f3d-balright b{color:#FFE9B8}
+.f3d-modechip{padding:2px 8px;border-radius:999px;background:rgba(255,215,106,.14);border:1px solid rgba(255,215,106,.32);color:#FFE9A8}
 .f3d-modes{flex:0 0 auto;display:flex;justify-content:center;gap:8px}
 .f3d-mbtn{appearance:none;border:1.5px solid rgba(255,215,106,.35);background:rgba(40,5,9,.6);color:#FFD9B8;border-radius:999px;padding:6px 18px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:32px;transition:all .18s ease}
 .f3d-mbtn svg{width:13px;height:13px}
@@ -262,8 +312,8 @@ body.f3d-open #beliefPopup{display:none!important}
   .f3d-shell{gap:4px;padding-top:calc(5px + env(safe-area-inset-top,0px));padding-bottom:calc(5px + env(safe-area-inset-bottom,0px))}
   .f3d-top .f3d-round{width:32px;height:32px}
   .f3d-h1{font-size:23px}
-  .f3d-balcard{padding:7px 10px 6px}
-  .f3d-balnum{font-size:19px}
+  .f3d-balstrip{padding:5px 10px}
+  .f3d-balnum{font-size:16px}
   .f3d-spinbtn{min-height:46px;padding:8px 52px;font-size:23px}
   .f3d-actions{gap:4px}
   .f3d-wheelwrap{padding:1px 0}
@@ -279,6 +329,9 @@ body.f3d-open #beliefPopup{display:none!important}
   .f3d-shell{max-width:520px}
   .f3d-card .f3d-ico{flex-basis:110px;width:110px;height:110px}
   .f3d-card .f3d-ico svg{width:96px;height:96px}
+}
+@media(prefers-reduced-motion:reduce){
+  .f3d-rays,.f3d-spark,.f3d-wheel-glow,.f3d-bulb,.f3d-hubring{animation:none!important}
 }
 `;
 
@@ -349,7 +402,7 @@ body.f3d-open #beliefPopup{display:none!important}
       bulbs += '<circle class="f3d-bulb" cx="' + bx + '" cy="' + by + '" r="4.4" fill="url(#f3dBulb)" style="animation-delay:' + ((j % 4) * 0.28).toFixed(2) + 's"/>';
     }
     return ''
-      + '<svg viewBox="0 0 400 400" role="img" aria-label="BELIEF Spin Quest prize wheel" xmlns="http://www.w3.org/2000/svg">'
+      + '<svg viewBox="0 0 400 400" role="img" aria-label="BELIEF Fortune Spin prize wheel" xmlns="http://www.w3.org/2000/svg">'
       + '  <defs>'
       + '    <radialGradient id="f3dRimGrad" cx="35%" cy="25%" r="82%"><stop offset="0" stop-color="#FFF3C4"/><stop offset=".34" stop-color="#FFD257"/><stop offset=".7" stop-color="#D38B1E"/><stop offset="1" stop-color="#7E4A08"/></radialGradient>'
       + '    <radialGradient id="f3dBulb" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#FFE9A8"/><stop offset="1" stop-color="#FFB43A"/></radialGradient>'
@@ -436,17 +489,8 @@ body.f3d-open #beliefPopup{display:none!important}
     if (!isFinite(n) || n < 0) n = 0;
     var balEl = $("f3dBal");
     if (balEl) balEl.textContent = n.toLocaleString("en-US");
-    var goal = 500000;
-    while (n >= goal) goal *= 2;
-    var toGo = Math.max(0, goal - n);
-    var toGoEl = $("f3dToGo"); if (toGoEl) toGoEl.textContent = toGo.toLocaleString("en-US");
-    var goalEl = $("f3dGoal"); if (goalEl) goalEl.textContent = goal.toLocaleString("en-US");
-    var fill = $("f3dProgFill");
-    if (fill) fill.style.width = Math.max(0, Math.min(100, (n / goal) * 100)).toFixed(1) + "%";
     var ml = $("f3dModeLabel");
     if (ml) ml.textContent = S.mode === "nft" ? "NFT mode" : "Points mode";
-    var col = $("f3dCollect");
-    if (col) col.title = "Collect unlocks at " + goal.toLocaleString("en-US") + " points";
   }
   function tickCountdown() {
     var el = $("f3dEnds"); if (!el) return;
@@ -653,9 +697,9 @@ body.f3d-open #beliefPopup{display:none!important}
       last = now;
       S.angle = (S.angle + S.speed * dt) % 360;
       renderRotor();
-      if (S.sound && !soundMuted() && now - (S.lastTick || 0) > 170) {
+      if (now - (S.lastTick || 0) > 95) {
         S.lastTick = now;
-        sfx("click");
+        sfxTick();
       }
       S.spinRaf = requestAnimationFrame(tick);
     }
@@ -672,7 +716,7 @@ body.f3d-open #beliefPopup{display:none!important}
     var turns = 4;
     var from = S.angle;
     var final = S.angle + turns * 360 + delta;
-    var dur = LAND_MS;
+    var dur = S.landMs || DEFAULT_LAND_MS;
     var t0 = performance.now();
     S.landing = true;
     function step() {
@@ -693,7 +737,7 @@ body.f3d-open #beliefPopup{display:none!important}
       S.result = result;
       S.lastResult = result;
       S.landedSeg = idx;
-      sfx("click");
+      sfx("click"); sfxLand();
       vibrate(result.kind === "lose" ? 28 : [14, 26, 16]);
       busy(false);
       var amtEl = $("flAmount");
@@ -712,7 +756,7 @@ body.f3d-open #beliefPopup{display:none!important}
     S.resolving = true;
     var result = classify(res);
     if (S.poll) { clearInterval(S.poll); S.poll = 0; }
-    var wait = Math.max(0, MIN_SPIN_MS - (performance.now() - S.t0));
+    var wait = Math.max(0, (S.minSpinMs || DEFAULT_MIN_SPIN_MS) - (performance.now() - S.t0));
     S.landTimer = setTimeout(function () {
       S.landTimer = 0;
       if (tok !== S.runToken) return;
@@ -801,9 +845,13 @@ body.f3d-open #beliefPopup{display:none!important}
       var _ps = $("flResultSub"); if (_ps) _ps.textContent = "";
     } catch (e) {}
     S.prevNft = ""; S.prevNftMsg = ""; S.prevPtsMsg = ""; S.prevPtsResult = "";
-    msg(S.mode === "points" ? "Spinning the wheel…" : "Spinning the wheel — confirm in your wallet…");
+    msg(S.mode === "points" ? "Rolling the wheel…" : "Rolling the wheel — confirm in your wallet…");
     vibrate(14);
+    sfxSpinStart();
     S.lastTick = 0;
+    S.retried = false;
+    S.clickAt = performance.now();
+    S.t0 = S.clickAt;
     spinLoop(tok);
     var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
     try {
@@ -815,9 +863,6 @@ body.f3d-open #beliefPopup{display:none!important}
     if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
     var btn = S.mode === "points" ? $("flPointsBtn") : $("flNftBtn");
     if (!btn) { failRun("Connect your wallet to use NFT mode, or switch to Points."); return; }
-    S.retried = false;
-    S.clickAt = performance.now();
-    S.t0 = performance.now();
     try { if (btn.disabled) btn.disabled = false; btn.click(); } catch (e1) {}
     S.poll = setInterval(function () { poll(tok); }, 100);
   }
@@ -936,14 +981,14 @@ body.f3d-open #beliefPopup{display:none!important}
     wrap.innerHTML = ''
       + '<div class="f3d-panel" id="f3dPick">'
       + '  <div class="f3d-head"><div class="f3d-brand"><i><img src="img-1.jpeg" alt="BELIEF"></i><span>BELIEF <em>NFT</em></span></div><a class="f3d-x" href="/" aria-label="Close games">✕</a></div>'
-      + '  <div class="f3d-title"><h3>Spin <em>Quest</em></h3><p>One wheel, two ways to play. <b>Points</b> mode spins for points only. <b>NFT</b> mode adds Belief NFT artwork to the wheel.</p></div>'
+      + '  <div class="f3d-title"><h3>BELIEF <em>Fortune Spin</em></h3><p>One wheel, two ways to play. <b>Points</b> mode spins for points only. <b>NFT</b> mode adds Belief NFT artwork to the wheel.</p></div>'
       + '  <div class="f3d-gate" id="f3dGate"><span>Connect your wallet to spin the wheel</span><button type="button" id="f3dGateBtn">Connect Wallet</button></div>'
       + '  <div class="f3d-wallet" id="f3dWalletSlot"></div>'
       + '  <div class="f3d-cards f3d-cards-single">'
       + '    <button class="f3d-card" type="button" data-game="wheel">'
-      + '      <span class="f3d-tag">SPIN QUEST</span>'
+      + '      <span class="f3d-tag">FORTUNE SPIN</span>'
       + '      <div class="f3d-ico">' + miniWheelSvg() + '</div>'
-      + '      <div class="f3d-cbody"><h4>Spin Quest Prize Wheel</h4><p>Spin the BELIEF wheel for +3 to +15 points, a Belief NFT from the vault, or lose to the treasury. Switch between Points and NFT mode inside.</p><span class="f3d-play">Play <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>'
+      + '      <div class="f3d-cbody"><h4>Fortune Spin Wheel</h4><p>Spin the BELIEF wheel for +3 to +15 points, a Belief NFT from the vault, or lose to the treasury. Switch between Points and NFT mode inside.</p><span class="f3d-play">Play <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>'
       + '    </button>'
       + '  </div>'
       + '  <div class="f3d-prizes"><span class="f3d-prizes-t">What you can win</span>'
@@ -954,18 +999,16 @@ body.f3d-open #beliefPopup{display:none!important}
       + '  <div class="f3d-history" id="f3dHistorySlot"><h5>Recent spins</h5></div>'
       + '</div>'
       + '<div class="f3d-game" id="f3dGame">'
-      + '  <div class="f3d-deco" aria-hidden="true"></div>'
+      + '  <div class="f3d-deco" aria-hidden="true"><div class="f3d-marks"></div><div class="f3d-rays"></div><div class="f3d-sparks" id="f3dSparks"></div></div>'
       + '  <div class="f3d-shell">'
       + '    <div class="f3d-top">'
       + '      <button class="f3d-round" type="button" id="f3dBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>'
-      + '      <div class="f3d-brandmid"><div class="f3d-script"><img src="img-1.jpeg" alt=""><span>BELIEF</span></div><div class="f3d-h1">Spin Quest</div><div class="f3d-ends">Ends in <b id="f3dEnds">23:59:59</b></div></div>'
+      + '      <div class="f3d-brandmid"><div class="f3d-script"><img src="img-1.jpeg" alt=""><span>BELIEF</span></div><div class="f3d-h1">Fortune Spin</div><div class="f3d-ends">Ends in <b id="f3dEnds">23:59:59</b></div></div>'
       + '      <div class="f3d-topbtns"><button class="f3d-round" type="button" id="f3dSound" aria-label="Sound" title="Sound on">♪</button><button class="f3d-round" type="button" id="f3dHelp" aria-label="Help" title="How it works">?</button></div>'
       + '    </div>'
-      + '    <div class="f3d-balcard">'
-      + '      <div class="f3d-balrow"><span class="f3d-coin"><b>B</b></span><b class="f3d-balnum" id="f3dBal">0</b><button class="f3d-collect" type="button" id="f3dCollect" disabled>Collect</button></div>'
-      + '      <div class="f3d-progrow"><span>Only <b id="f3dToGo">500,000</b> to go to collect!</span><span class="f3d-goal"><i class="f3d-coin sm"><b>B</b></i><b id="f3dGoal">500,000</b></span></div>'
-      + '      <div class="f3d-prog"><i id="f3dProgFill"></i></div>'
-      + '      <div class="f3d-balmeta"><span id="f3dModeLabel">Points mode</span><span>Spins left: <b>∞</b></span></div>'
+      + '    <div class="f3d-balstrip">'
+      + '      <div class="f3d-balleft"><span class="f3d-coin"><b>B</b></span><b class="f3d-balnum" id="f3dBal">0</b><span class="f3d-balunit">pts</span></div>'
+      + '      <div class="f3d-balright"><span class="f3d-modechip" id="f3dModeLabel">Points mode</span><span>Spins left: <b>∞</b></span></div>'
       + '    </div>'
       + '    <div class="f3d-modes" role="tablist" aria-label="Prize mode">'
       + '      <button class="f3d-mbtn on" type="button" role="tab" data-mode="points"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/></svg>Points</button>'
@@ -989,12 +1032,12 @@ body.f3d-open #beliefPopup{display:none!important}
       + '  </div>'
       + '  <div class="f3d-pop" id="f3dPop" role="dialog" aria-modal="true"><div class="f3d-pop-card" id="f3dPopCard"><div id="f3dPopBody"></div></div></div>'
       + '  <div class="f3d-pop" id="f3dHelpPop" role="dialog" aria-modal="true"><div class="f3d-pop-card f3d-help-card">'
-      + '    <div class="f3d-pop-badge">HOW IT WORKS</div><h3 class="f3d-pop-title">Spin Quest</h3>'
+      + '    <div class="f3d-pop-badge">HOW IT WORKS</div><h3 class="f3d-pop-title">Fortune Spin</h3>'
       + '    <ul class="f3d-helplist">'
       + '      <li><b>Points mode</b> — the wheel shows only points (+3, +6, +9, +12, +15) and Lose. Set your wager and press SPIN.</li>'
       + '      <li><b>NFT mode</b> — the wheel adds Belief NFT artwork from the collection. Pick a BELIEF NFT to wager; the vault can pay points, an NFT, or take it to the treasury.</li>'
       + '      <li><b>Same vault, same odds.</b> Every spin goes through the existing BELIEF points / FlipVault flow — nothing changes the on-chain odds.</li>'
-      + '      <li><b>Landing</b> — the wheel spins until the result is confirmed, then slows down and lands on the matching (or nearest) prize.</li>'
+      + '      <li><b>10-second roll</b> — the wheel rolls for at least 10 seconds and keeps rolling until the result is confirmed, then slows down and lands on the matching (or nearest) prize.</li>'
       + '    </ul>'
       + '    <div class="f3d-pop-btns"><button type="button" class="f3d-pop-btn" id="f3dHelpClose">Got it</button></div>'
       + '  </div></div>'
@@ -1002,6 +1045,15 @@ body.f3d-open #beliefPopup{display:none!important}
 
     var host = document.getElementById("flipGamesHost");
     if (host) { host.innerHTML = ""; host.appendChild(wrap); } else view.appendChild(wrap);
+    var sparkHost = $("f3dSparks");
+    if (sparkHost) {
+      var sp = "";
+      for (var si = 0; si < 18; si++) {
+        var sx = (si * 37 + 11) % 100, sy = (si * 53 + 7) % 100, sd = ((si * 7) % 34) / 10, ss = 2 + ((si * 13) % 4);
+        sp += '<i class="f3d-spark" style="left:' + sx + '%;top:' + sy + '%;width:' + ss + 'px;height:' + ss + 'px;animation-delay:' + sd + 's;animation-duration:' + (2.8 + ((si * 5) % 18) / 10) + 's"></i>';
+      }
+      sparkHost.innerHTML = sp;
+    }
 
     // Move the live reward-flow nodes into the new layout (listeners stay attached).
     var wslot = $("f3dWalletSlot");
@@ -1137,10 +1189,15 @@ body.f3d-open #beliefPopup{display:none!important}
       close: backToHub,
       spin: start,
       setMode: setMode,
+      setTiming: function (minMs, landMs) {
+        if (minMs != null) S.minSpinMs = Math.max(0, Number(minMs) || 0);
+        if (landMs != null) S.landMs = Math.max(0, Number(landMs) || 0);
+      },
       state: function () {
         return {
           game: S.game, mode: S.mode, busy: S.busy, angle: S.angle, landed: S.landed,
           resolving: S.resolving, landing: S.landing, result: S.lastResult,
+          minSpinMs: S.minSpinMs, landMs: S.landMs,
           segments: S.segments.map(function (s) { return { t: s.t, v: s.v, art: s.art }; }),
           popupOpen: !!($("f3dPop") && $("f3dPop").classList.contains("on"))
         };

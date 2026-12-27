@@ -808,7 +808,7 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
       <div class="wrap">
         <span class="eyebrow">BELIEF GAMES</span>
         <h1>Spin the wheel. Win Belief NFTs <em>&amp; earn points.</em></h1>
-        <p class="lede">One wheel, one vault. <b>Spin Quest</b> is BELIEF's prize wheel — choose <b>Points</b> mode to spin for points only, or <b>NFT</b> mode to add Belief NFT artwork to the wheel. Win a Belief NFT from the vault, win +3, +6, +9, +12 or +15 points, or lose to the treasury. Every result still comes from the same on-chain vault before the wheel lands.</p>
+        <p class="lede">One wheel, one vault. <b>Fortune Spin</b> is BELIEF's prize wheel — choose <b>Points</b> mode to spin for points only, or <b>NFT</b> mode to add Belief NFT artwork to the wheel. Win a Belief NFT from the vault, win +3, +6, +9, +12 or +15 points, or lose to the treasury. Every result still comes from the same on-chain vault before the wheel lands.</p>
       </div>
     </header>
 
@@ -1140,9 +1140,10 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
         <div class="card" id="mgrExportCard" style="margin-top:18px">
           <div class="card-head"><span>Export wallets</span><span class="pct">XLS / CSV</span></div>
           <div class="card-body">
-            <p class="sub">Pick a campaign and download its claimant wallet addresses. By default only the wallet address is exported — tick the boxes to also include Discord ID and/or Discord username.</p>
+            <p class="sub">Pick a campaign and category, then download its claimant wallet addresses. Files are named by project and category, e.g. <b>project-name-GTD-wallets-20261227.xls</b> or <b>project-name-FCFS-wallets-20261227.csv</b>. By default only the wallet address is exported — tick the boxes to also include Discord ID and/or Discord username.</p>
             <div class="form-grid" style="margin-top:12px">
               <div class="field" style="grid-column:1/-1"><label for="mgrExportProject">Campaign / project</label><select class="input" id="mgrExportProject"></select></div>
+              <div class="field" style="grid-column:1/-1"><label for="mgrExportCategory">Category</label><select class="input" id="mgrExportCategory"><option value="all">All claimants (ALL)</option><option value="gtd">GTD only</option><option value="fcfs">FCFS only</option></select></div>
             </div>
             <div class="row" style="margin-top:10px;gap:14px;flex-wrap:wrap">
               <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer"><input type="checkbox" id="mgrExportDiscordId" style="width:15px;height:15px;accent-color:var(--sienna)"> Include Discord ID</label>
@@ -1590,8 +1591,8 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
               <option value="approved">Approved</option>
               <option value="removed">Removed</option>
             </select>
-            <button class="btn btn-dark btn-sm" id="adExportCsvBtn" type="button">Export CSV</button>
-            <button class="btn btn-ghost btn-sm" id="adExportXlsBtn" type="button">Export XLS</button>
+            <button class="btn btn-dark btn-sm" id="adExportCsvBtn" type="button" title="Exports the filtered project + category (GTD / FCFS / ALL) with a matching filename">Export CSV</button>
+            <button class="btn btn-ghost btn-sm" id="adExportXlsBtn" type="button" title="Exports the filtered project + category (GTD / FCFS / ALL) with a matching filename">Export XLS</button>
           </div>
           <div class="counter-note" id="adClaimsMeta">0 claims</div>
           <div class="mgr-card" id="adRaffleBox" style="margin-top:16px">
@@ -1790,8 +1791,8 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
   </div>
 </nav>
 
-<script src="app.js?v=20261227-15"></script>
-<script src="flip3d.js?v=20261227-10" defer></script>
+<script src="app.js?v=20261227-16"></script>
+<script src="flip3d.js?v=20261227-11" defer></script>
 <script src="sw-init.js?v=20261223-71"></script>
 <div class="bp-overlay" id="beliefPopup" role="dialog" aria-modal="true" aria-live="polite">
   <div class="bp-card" id="beliefPopupCard">
