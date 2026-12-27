@@ -1054,12 +1054,15 @@ async function jsonp(params, timeoutMs) {
     if (v === undefined || v === null) return;
     flat[k] = Array.isArray(v) ? v.join(" | ") : (typeof v === "object" ? JSON.stringify(v) : String(v));
   });
+  // Cache-bust via a query param only. Do NOT pass fetch `cache: "no-store"` here:
+  // browsers add Cache-Control/Pragma request headers, which trigger a CORS
+  // preflight that Google Apps Script does not allow (breaks all backend reads).
   flat._ts = String(Date.now());
   const qs = new URLSearchParams(flat);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs || 20000);
   try {
-    const res = await fetch(CONFIG.endpoint + (CONFIG.endpoint.indexOf("?") === -1 ? "?" : "&") + qs.toString(), { method: "GET", cache: "no-store", signal: ctrl.signal });
+    const res = await fetch(CONFIG.endpoint + (CONFIG.endpoint.indexOf("?") === -1 ? "?" : "&") + qs.toString(), { method: "GET", signal: ctrl.signal });
     if (!res.ok) throw new Error("Backend HTTP " + res.status);
     const txt = await res.text();
     try { return JSON.parse(txt); } catch { var snip = String(txt || "").replace(/\s+/g, " ").slice(0, 140); throw new Error("Backend error: " + (snip || "unexpected response")); }
@@ -1085,9 +1088,11 @@ async function postBackend(params, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs || 45000);
   try {
-    const res = await fetch(CONFIG.endpoint, {
+    // Keep this a CORS "simple" request: no cache option (it adds non-safelisted
+    // Cache-Control/Pragma headers and triggers a preflight Apps Script rejects).
+    const bust = (CONFIG.endpoint.indexOf("?") === -1 ? "?" : "&") + "_ts=" + Date.now();
+    const res = await fetch(CONFIG.endpoint + bust, {
       method: "POST",
-      cache: "no-store",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(params || {}),
       signal: ctrl.signal,
@@ -2496,7 +2501,7 @@ $$("[data-scroll]").forEach((a) => {
     if (b) b.textContent = a0.name || "Holder piece";
   }
   // Live projects + thresholds on the home page (from the backend settings).
-  (async function loadHomeLive() {
+  async function loadHomeLive() {
     let st = null;
     try { st = await loadSettings(); } catch (e) { st = null; }
     const list = normalizeProjects((st && st.projects) || []);
@@ -2589,7 +2594,8 @@ $$("[data-scroll]").forEach((a) => {
         navigateTo("claim");
       });
     });
-  })();
+  }
+  loadHomeLive();
   window.__homeLiveRefresh = loadHomeLive;
   // Keep supply/burn counters and live project cards fresh automatically.
   setInterval(() => {
