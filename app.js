@@ -2388,9 +2388,13 @@ function campaignSlugFromHash() {
   return (lg && lg.route === "campaign") ? lg.slug : "";
 }
 
-/* Per-game URLs: /flip/coin-toss, /flip/flip-your-luck, /flip/mystery-box, /flip/card-pick */
-const FLIP_GAME_SLUGS = { coin: "coin-toss", reel: "flip-your-luck", box: "mystery-box", cards: "card-pick" };
-const FLIP_SLUG_GAMES = { "coin-toss": "coin", "coin": "coin", "flip-your-luck": "reel", "reel": "reel", "mystery-box": "box", "box": "box", "card-pick": "cards", "cards": "cards" };
+/* Spin Quest wheel URLs: /flip/wheel plus aliases. Old game URLs still open the wheel. */
+const FLIP_GAME_SLUGS = { wheel: "wheel" };
+const FLIP_SLUG_GAMES = {
+  "wheel": "wheel", "spin-quest": "wheel", "spin": "wheel", "prize-wheel": "wheel", "wheel-of-fortune": "wheel",
+  "coin-toss": "wheel", "coin": "wheel", "flip-your-luck": "wheel", "reel": "wheel",
+  "mystery-box": "wheel", "box": "wheel", "card-pick": "wheel", "cards": "wheel"
+};
 function flipSlugForGame(game) { return FLIP_GAME_SLUGS[game] || ""; }
 function flipGameFromPath(pathname) {
   const seg = String(pathname || location.pathname || "").replace(/^\/+|\/+$/g, "").toLowerCase();
