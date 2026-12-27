@@ -51,6 +51,42 @@ a{color:var(--deep)}
 .wallet-opt img{width:20px;height:20px;border-radius:4px;display:block}
 .wallet-box .row{margin-top:10px}
 .wallet-box .row button{margin-top:0}
+
+/* Mobile: consistent sizing, no focus zoom, contained layout */
+@media (max-width:760px){
+  html{overflow-x:hidden}
+  body{padding:14px 10px 24px;overflow-x:hidden;max-width:100vw}
+  .card{max-width:100%;overflow-x:hidden}
+  h1{font-size:23px;line-height:1.2}
+  h2{font-size:18px;line-height:1.25}
+  h3{font-size:15px}
+  p{font-size:12.5px;line-height:1.5}
+  .box{padding:14px;border-radius:12px;margin-bottom:12px;overflow:hidden}
+  .box[style]{padding:14px !important}
+  .step{margin-top:16px;padding-top:14px}
+  label{font-size:10px;margin:10px 0 5px}
+  input{font-size:16px !important;padding:10px 11px;min-height:42px;max-width:100%}
+  button{font-size:13px;padding:11px 14px;min-height:40px;max-width:100%;white-space:normal}
+  .row{gap:6px}
+  .row button{flex:0 1 auto}
+  .msg{font-size:12px}
+  .out{font-size:11px;padding:10px;max-width:100%;overflow-x:auto}
+  .hint{font-size:11px}
+  .wgrid{grid-template-columns:1fr 1fr;gap:8px}
+  .wgrid label{margin-top:6px}
+  .wallet-box{padding:11px}
+  .wallet-picker{gap:6px}
+  .wallet-opt{font-size:12px;padding:8px 10px}
+  .env-banner{font-size:12px;padding:10px 12px}
+  .tokens{gap:5px}
+  .tok{font-size:11px;padding:5px 8px}
+  .badge{font-size:9.5px}
+}
+@media (max-width:380px){
+  .wgrid{grid-template-columns:1fr}
+  body{padding:10px 8px 20px}
+  .box{padding:12px}
+}
 </style>
 </head>
 <body>
