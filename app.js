@@ -8512,6 +8512,9 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     tab.addEventListener("click", () => {
       $$(".tab").forEach((t) => t.classList.toggle("on", t === tab));
       const name = tab.dataset.tab;
+      // Keep the mobile viewport stable when switching admin tabs (no zoom / no jump).
+      try { if (window.innerWidth <= 760) window.scrollTo({ top: 0, left: 0, behavior: "auto" }); } catch (e) {}
+      try { tab.scrollIntoView({ block: "nearest", inline: "center", behavior: "auto" }); } catch (e) {}
       $("#adPanelSettings").hidden = name !== "settings";
       $("#adPanelClaims").hidden = name !== "claims";
       if ($("#adPanelFlips")) $("#adPanelFlips").hidden = name !== "flips";
