@@ -1137,6 +1137,24 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
       </div>
       <div class="msg" id="mgrMsg"></div>
       <div id="mgrListView">
+        <div class="card" id="mgrExportCard" style="margin-top:18px">
+          <div class="card-head"><span>Export wallets</span><span class="pct">XLS / CSV</span></div>
+          <div class="card-body">
+            <p class="sub">Pick a campaign and download its claimant wallet addresses. By default only the wallet address is exported — tick the boxes to also include Discord ID and/or Discord username.</p>
+            <div class="form-grid" style="margin-top:12px">
+              <div class="field" style="grid-column:1/-1"><label for="mgrExportProject">Campaign / project</label><select class="input" id="mgrExportProject"></select></div>
+            </div>
+            <div class="row" style="margin-top:10px;gap:14px;flex-wrap:wrap">
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer"><input type="checkbox" id="mgrExportDiscordId" style="width:15px;height:15px;accent-color:var(--sienna)"> Include Discord ID</label>
+              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer"><input type="checkbox" id="mgrExportDiscordUser" style="width:15px;height:15px;accent-color:var(--sienna)"> Include Discord username</label>
+            </div>
+            <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
+              <button class="btn btn-dark btn-sm" id="mgrExportXlsBtn" type="button">Export XLS</button>
+              <button class="btn btn-ghost btn-sm" id="mgrExportCsvBtn" type="button">Export CSV</button>
+              <span class="msg" id="mgrExportMsg" style="margin-top:0"></span>
+            </div>
+          </div>
+        </div>
         <div id="mgrList" class="mgr-list"></div>
         <div class="card" id="mgrAnnCard" style="margin-top:22px">
           <div class="card-head"><span>Announcements</span><span class="pct">Publish to the site</span></div>
@@ -1772,7 +1790,7 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
   </div>
 </nav>
 
-<script src="app.js?v=20261227-13"></script>
+<script src="app.js?v=20261227-14"></script>
 <script src="flip3d.js?v=20261227-9" defer></script>
 <script src="sw-init.js?v=20261223-71"></script>
 <div class="bp-overlay" id="beliefPopup" role="dialog" aria-modal="true" aria-live="polite">
