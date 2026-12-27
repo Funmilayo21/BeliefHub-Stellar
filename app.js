@@ -4686,8 +4686,46 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
   }
 
+  async function refreshPublicPoints() {
+    const availEl = $("#stStatClaimPoints"), usedEl = $("#stStatUsedPoints"), note = $("#stPointsNote");
+    if (!availEl || !usedEl) return;
+    if (account) {
+      try {
+        const [av, spent] = await Promise.all([
+          computeAvailablePoints(account),
+          getSpentPoints(account)
+        ]);
+        availEl.textContent = fmtPoints(av.points);
+        usedEl.textContent = fmtPoints(spent);
+        if (note) note.textContent = "Your claim points available = staking + flip points − used points. Used points are points spent entering raffles.";
+      } catch (e) {
+        availEl.textContent = "0"; usedEl.textContent = "0";
+      }
+      return;
+    }
+    // Public view: show numbers for everyone even without a connected wallet.
+    let pub = null;
+    try {
+      if (CONFIG.endpoint) {
+        const r = await jsonp({ action: "publicPointsStats" }, 4000);
+        if (r && r.ok) pub = r;
+      }
+    } catch (e) { pub = null; }
+    try {
+      const cached = JSON.parse(localStorage.getItem("belief_public_points_v1") || "null");
+      if (!pub && cached) pub = cached;
+    } catch (e) {}
+    const avail = pub ? Math.max(0, Math.floor(Number(pub.availablePoints != null ? pub.availablePoints : (pub.available != null ? pub.available : pub.claimPoints)) || 0)) : 0;
+    const used = pub ? Math.max(0, Math.floor(Number(pub.usedPoints != null ? pub.usedPoints : (pub.used != null ? pub.used : pub.spentPoints)) || 0)) : 0;
+    availEl.textContent = fmtPoints(avail);
+    usedEl.textContent = fmtPoints(used);
+    if (note) note.textContent = pub ? "Network totals across all wallets. Connect a wallet to see your personal claim points." : "Claim points available: 0 · Used points: 0. Connect a wallet to see your personal balance.";
+    if (pub) { try { localStorage.setItem("belief_public_points_v1", JSON.stringify({ availablePoints: avail, usedPoints: used, at: Date.now() })); } catch (e) {} }
+  }
+
   async function refresh() {
     paintWallet();
+    refreshPublicPoints();
     const live = hasStaking();
     $("#stSoonBox").hidden = live;
     $("#stLiveBox").hidden = !live;
@@ -4730,6 +4768,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       $("#stStatStaked").textContent = "—";
       $("#stStatTotal").textContent = "—";
       if ($("#stStatPoints")) $("#stStatPoints").textContent = "0";
+      refreshPublicPoints();
       $("#stStakedList").textContent = "Staking opens soon — your staked NFTs will appear here.";
       return;
     }
@@ -4751,6 +4790,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       $("#stUnstakeBtn").disabled = !(live && account && ids.length > 0);
       const pts = await computeStakingPoints(account);
       if ($("#stStatPoints")) $("#stStatPoints").textContent = pts.error ? "—" : fmtPoints(pts.points);
+      refreshPublicPoints();
     } catch (err) {
       $("#stStatStaked").textContent = "—";
       if ($("#stStatPoints")) $("#stStatPoints").textContent = "—";
