@@ -179,6 +179,9 @@
     + '  .f3d-odd{padding:7px 9px;font-size:11px}'
     + '  .f3d-arcside h5{font-size:15px}.f3d-arcside p{display:none}.f3d-arcside .f3d-arcnote{margin-top:8px;font-size:10px}'
     + '}'
+    + '.f3d-barleft{display:inline-flex;align-items:center;gap:8px}'
+    + '.f3d-menu{display:none!important}'
+    + '@media(min-width:761px){.f3d-menu{display:inline-flex!important;align-items:center;gap:6px}}'
     + '.f3d-hide{display:none!important}'
     + '.f3d-side #flOwnedList{display:flex;flex-wrap:wrap;gap:6px;max-height:70px;overflow:auto;justify-content:center}'
     + '@media(max-width:760px){'
@@ -579,6 +582,17 @@
     side.innerHTML = '<h5>Rewards &amp; Odds</h5><p>Decided on-chain — the vault rolls the result before the animation lands.</p><div class="f3d-odds-list">' + rows + '</div><div class="f3d-arcnote">NFT win pays a random BELIEF NFT from the vault. Points wins keep your NFT in your wallet. Lose sends it to the treasury.</div>';
   }
 
+  function openDrawer() {
+    try {
+      var d = document.getElementById('navDrawer');
+      if (!d) return;
+      d.classList.add('open'); d.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('drawer-open');
+      var b = document.getElementById('navBurgerBtn');
+      if (b) b.setAttribute('aria-expanded', 'true');
+    } catch (e) {}
+  }
+
   function wireDomCards() {
     document.querySelectorAll(".f3d-dcard").forEach(function (c) {
       c.addEventListener("click", function () {
@@ -608,6 +622,8 @@
     var t = $("f3dGTitle"); if (t) t.innerHTML = GAME_ICON[g] + "<span>" + TITLES[g] + "</span>";
     buildArcSide(); paintArcSide();
     setMode(S.mode);
+    try { if (typeof window.__flipOnShow === "function") window.__flipOnShow(); } catch (e) {}
+    setTimeout(paintBal, 900);
     loadScene(g);
   }
   function backToPick() {
@@ -715,7 +731,7 @@
     } catch (e) { return true; }
   }
   function snapText(id) { var e = $(id); return e ? (e.textContent || "").trim() : ""; }
-  function start() {
+  async function start() {
     if (S.busy) return;
     if (!walletConnected()) { msg("Connect your wallet to play.", "err"); gateNote(true); return; }
     var g = S.game;
@@ -737,9 +753,13 @@
     var t0 = performance.now();
     sfx.spin(); vibrate(12);
     if (g === "coin") animCoin(); if (g === "wheel") animWheel(); if (g === "box") animBox(); if (g === "cards") animCards();
+    var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
+    try { if (typeof window.__flipOnShow === "function") await Promise.race([window.__flipOnShow(), new Promise(function (r) { setTimeout(r, 2500); })]); } catch (e0) {}
+    if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
     var btn = S.mode === "points" ? $("flPointsBtn") : $("flNftBtn");
     if (!btn) { busy(false); msg("Connect your wallet to use NFT mode, or switch to Points.", "err"); return; }
-    btn.click();
+    S.retried = false; S.clickAt = performance.now();
+    try { if (btn.disabled) btn.disabled = false; btn.click(); } catch (e1) {}
     var minDur = g === "coin" ? 1500 : g === "box" ? 1600 : g === "wheel" ? 2400 : 800;
     var maxWait = S.mode === "points" ? 25000 : 120000;
     var poll = setInterval(function () {
@@ -755,6 +775,13 @@
           return;
         }
       }
+      if (!S.result && !S.retried && S.mode === "points" && performance.now() - t0 > 2200) {
+        var pmNow = snapText("flPointsMsg");
+        if (!pmNow) {
+          S.retried = true;
+          try { var b2 = $("flPointsBtn"); if (b2) { if (b2.disabled) b2.disabled = false; b2.click(); } } catch (eR) {}
+        }
+      }
       if (S.result && S.result.outcome === "error") {
         clearInterval(poll); busy(false); msg(S.result.text, "err"); S.result = null; return;
       }
@@ -765,6 +792,8 @@
           busy(false);
           showResult(S.result.outcome, S.result.text);
           paintBal();
+          try { if (typeof window.__flipOnShow === "function") window.__flipOnShow(); } catch (e3) {}
+          setTimeout(paintBal, 1200);
           msg("");
         }, wait);
       } else if (performance.now() - t0 > maxWait) {
@@ -923,7 +952,7 @@
       + '</div>'
       + '<div class="f3d-panel f3d-game" id="f3dGame">'
       + '  <div class="f3d-bar">'
-      + '    <button class="f3d-back" type="button" id="f3dBack"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back</button>'
+      + '    <span class="f3d-barleft"><button class="f3d-back" type="button" id="f3dBack"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back</button><button class="f3d-back f3d-menu" type="button" id="f3dMenu">&#9776; Menu</button></span>'
       + '    <span class="f3d-gtitle" id="f3dGTitle"></span>'
       + '    <span class="f3d-bal" id="f3dBal">0 pts</span>'
       + '  </div>'
@@ -971,6 +1000,7 @@
 
     wrap.querySelectorAll("[data-game]").forEach(function (b) { b.addEventListener("click", function () { openGame(b.getAttribute("data-game")); }); });
     $("f3dBack").addEventListener("click", backToPick);
+    if ($("f3dMenu")) $("f3dMenu").addEventListener("click", openDrawer);
     $("f3dClose").addEventListener("click", function () { if (window.__beliefFlip3D && window.__beliefFlip3D.close) window.__beliefFlip3D.close(); });
     document.querySelectorAll(".f3d-mbtn").forEach(function (b) { b.addEventListener("click", function () { if (S.busy) return; setMode(b.getAttribute("data-mode")); }); });
     $("f3dGo").addEventListener("click", start);
@@ -1006,5 +1036,9 @@
 
   document.addEventListener("DOMContentLoaded", build);
   if (document.readyState !== "loading") build();
-  window.addEventListener("hashchange", function () { setTimeout(function () { var d = $("f3d"); if (d) d.style.display = ""; build(); }, 60); });
+  window.addEventListener("hashchange", function () {
+    try { if (S.game) backToPick(); } catch (e) {}
+    try { document.body.classList.remove("f3d-open", "drawer-open"); } catch (e2) {}
+    setTimeout(function () { var d = $("f3d"); if (d) d.style.display = ""; build(); }, 60);
+  });
 })();

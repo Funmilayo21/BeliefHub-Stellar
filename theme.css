@@ -410,7 +410,7 @@ a,button{touch-action:manipulation}
   .nav-burger[aria-expanded="true"] span:nth-child(3){transform:translateY(-6px) rotate(-45deg)}
 }
 @media(max-width:760px){ .nav-drawer{display:none!important} }
-.nav-drawer{position:fixed;inset:0;z-index:200;visibility:hidden;pointer-events:none}
+.nav-drawer{position:fixed;inset:0;z-index:1300;visibility:hidden;pointer-events:none}
 .nav-drawer.open{visibility:visible;pointer-events:auto}
 .nav-drawer-backdrop{position:absolute;inset:0;background:rgba(14,26,36,.38);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .28s ease}
 .nav-drawer.open .nav-drawer-backdrop{opacity:1}
