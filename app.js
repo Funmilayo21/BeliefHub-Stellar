@@ -5588,6 +5588,10 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     throw new Error("Transaction is taking a while to confirm — check your wallet / explorer.");
   }
 
+  let flipDataSeq = 0;
+  let walletLoadPromise = null;
+  let walletLoadedAt = 0;
+  let walletLoadedFor = "";
   async function loadWalletData() {
     if (!account) {
       earnedPoints = 0; netPoints = 0; spentPoints = 0; flips = [];
@@ -5595,23 +5599,40 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       renderFlipOwned();
       return;
     }
-    F.earned.textContent = "…";
-    try {
-      const pts = await computeStakingPoints(account);
-      earnedPoints = pts.points || 0;
-    } catch (e) { earnedPoints = 0; }
-    try { spentPoints = await getSpentPoints(account); } catch (e) { spentPoints = localSpentPoints(account); }
-    if (CONFIG.endpoint) {
+    if (walletLoadPromise) return walletLoadPromise;
+    const mySeq = ++flipDataSeq;
+    const acct = account;
+    const p = (async function () {
+      F.earned.textContent = "…";
       try {
-        const r = await jsonp({ action: "getFlips", wallet: account });
-        if (r && r.ok) { flips = r.flips || []; netPoints = Number(r.netPoints) || 0; }
-      } catch (e) { setMsg(F.walletWarn, "Couldn’t load your flip history — check your connection.", "warn"); }
-    } else {
-      flips = []; netPoints = 0;
-    }
-    paintStats();
-    paintHistory();
-    await loadFlipOwned();
+        const pts = await computeStakingPoints(acct);
+        if (mySeq !== flipDataSeq) return;
+        earnedPoints = pts.points || 0;
+      } catch (e) { if (mySeq === flipDataSeq) earnedPoints = 0; }
+      try {
+        const sp = await getSpentPoints(acct);
+        if (mySeq !== flipDataSeq) return;
+        spentPoints = sp;
+      } catch (e) { if (mySeq === flipDataSeq) spentPoints = localSpentPoints(acct); }
+      if (CONFIG.endpoint) {
+        try {
+          const r = await jsonp({ action: "getFlips", wallet: acct });
+          if (mySeq !== flipDataSeq) return;
+          if (r && r.ok) { flips = r.flips || []; netPoints = Number(r.netPoints) || 0; }
+        } catch (e) { if (mySeq === flipDataSeq) setMsg(F.walletWarn, "Couldn’t load your flip history — check your connection.", "warn"); }
+      } else {
+        if (mySeq !== flipDataSeq) return;
+        flips = []; netPoints = 0;
+      }
+      if (mySeq !== flipDataSeq) return;
+      walletLoadedAt = Date.now();
+      walletLoadedFor = acct;
+      paintStats();
+      paintHistory();
+      await loadFlipOwned();
+    })();
+    walletLoadPromise = p;
+    try { await p; } finally { if (walletLoadPromise === p) walletLoadPromise = null; }
   }
 
   async function connect() {
@@ -5706,7 +5727,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
 
   async function flipPoints() {
     setMsg(F.pointsMsg, "");
-    if (!account || busy) return;
+    if (busy) { setMsg(F.pointsMsg, "Hold on — your previous flip is still finishing…"); return; }
+    if (!account) { setMsg(F.pointsMsg, "Connect your wallet first."); return; }
     if (!CONFIG.endpoint) { setMsg(F.pointsMsg, "Flips need the claim server — this page has no endpoint configured."); return; }
     const amt = Math.floor(Number(F.amount.value));
     if (!amt || amt <= 0) { setMsg(F.pointsMsg, "Enter how many points you want to flip."); return; }
@@ -5715,6 +5737,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     updateButtons();
     setMsg(F.pointsMsg, "Flipping…", "ok");
     const spinT0 = spinStart();
+    let needWalletRefresh = false;
     setCoin("spin", undefined, "points");
     F.result.className = "flip-result";
     F.result.textContent = "Flipping…";
@@ -5740,7 +5763,9 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       }
       F.amount.value = "";
       setMsg(F.pointsMsg, "");
-      await loadWalletData();
+      needWalletRefresh = true;
+      flipDataSeq++;
+      paintStats();
     } catch (err) {
       setCoin(null, undefined, "points");
       F.result.className = "flip-result";
@@ -5752,12 +5777,19 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (F.coin && F.coin.classList.contains("spin")) setCoin(null, undefined, "points");
       busy = false;
       updateButtons();
+      if (needWalletRefresh) {
+        needWalletRefresh = false;
+        // Refresh history/owned NFTs in the background — never hold the next spin hostage.
+        walletLoadPromise = null;
+        setTimeout(function () { if (account) loadWalletData().catch(function () {}); }, 0);
+      }
     }
   }
 
   async function flipNft() {
     setMsg(F.nftMsg, "");
-    if (!account || busy) return;
+    if (busy) { setMsg(F.nftMsg, "Hold on — your previous flip is still finishing…"); return; }
+    if (!account) { setMsg(F.nftMsg, "Connect your wallet first."); return; }
     const fcol = activeFlipCollection();
     const nftContract = fcol.contract;
     const winPct = fcol.winPct || 5;
@@ -5769,6 +5801,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     if (!/^\d+$/.test(rawId) || Number(rawId) <= 0) { setMsg(F.nftMsg, "Tap one of the " + fcol.name + " NFTs above to pick the one you want to flip."); return; }
     if (!beliefEth()) { setMsg(F.nftMsg, "No browser wallet detected."); return; }
     busy = true;
+    let needWalletRefresh = false;
     updateButtons();
     try {
       setMsg(F.nftMsg, "Checking that you own " + fcol.name + " #" + rawId + "…", "ok");
@@ -5940,7 +5973,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       }
       flipPickId = "";
       setMsg(F.nftMsg, "");
-      await loadWalletData();
+      needWalletRefresh = true;
     } catch (err) {
       const msg = (err && err.message) ? err.message : "NFT flip failed.";
       if (F.coin.classList.contains("spin")) setCoin(null, undefined, "points");
@@ -5952,6 +5985,13 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (F.coin && F.coin.classList.contains("spin")) setCoin(null, undefined, "points");
       busy = false;
       updateButtons();
+      if (needWalletRefresh) {
+        needWalletRefresh = false;
+        flipDataSeq++;
+        walletLoadPromise = null;
+        // Refresh balances/history in the background so the next spin is never blocked.
+        setTimeout(function () { if (account) loadWalletData().catch(function () {}); }, 0);
+      }
     }
   }
 
@@ -5998,7 +6038,11 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       } catch (e) { /* ignore */ }
     }
     paintWallet();
-    await loadWalletData();
+    // Don't re-run the heavy RPC/backend wallet refresh before every spin; only
+    // when the account changed or the data is stale (older than 15s).
+    if (!account || account !== walletLoadedFor || !walletLoadedAt || (Date.now() - walletLoadedAt) > 15000) {
+      try { await loadWalletData(); } catch (e) {}
+    }
     paintFlipOdds();
   };
 
