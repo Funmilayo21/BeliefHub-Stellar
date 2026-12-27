@@ -12229,6 +12229,8 @@ async function beliefEvaluateClaim(project, wallet) {
   if (cont) cont.addEventListener("click", () => {
     const pid = cs.project && cs.project.id;
     const wallet = cs.wallet;
+    window.__claimFlowContinue = true;
+    setTimeout(function () { window.__claimFlowContinue = false; }, 1200);
     close();
     if (window.__claimOpenWith) window.__claimOpenWith(pid, wallet);
     else { window.__claimPreselect = pid; window.__claimWalletPreselect = wallet; navigateTo("claim"); }
@@ -12241,17 +12243,31 @@ async function beliefEvaluateClaim(project, wallet) {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && M.classList.contains("on")) close(); });
   window.__openClaimSpotModal = open;
 
-  // Entry points: any Claim spot / My spots link opens the popup immediately.
-  document.addEventListener("click", function (e) {
-    const t = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+  // Entry points: Claim spot / My spots links and project cards open the wallet
+  // popup immediately (window capture runs before the router's document listeners,
+  // so the page does not navigate away or flash the full claim form first).
+  window.addEventListener("click", function (e) {
+    const t = e.target && e.target.closest ? e.target.closest("a[href], [data-home-project], [data-project]") : null;
     if (!t || t.closest("#claimSpotModal") || t.target === "_blank") return;
     const href = t.getAttribute("href") || "";
-    if (href === "#claim" || href === "/claim" || href === "#/claim") {
-      if (!M.classList.contains("on")) open({ mode: "claim" });
-    } else if (href === "#myclaims" || href === "/myclaims" || t.getAttribute("data-route") === "myclaims") {
-      if (!M.classList.contains("on")) open({ mode: "spots" });
-    }
-  }, false);
+    const route = t.getAttribute("data-route") || "";
+    const isClaim = href === "#claim" || href === "/claim" || href === "#/claim" || route === "claim" || t.hasAttribute("data-home-project") || t.hasAttribute("data-project");
+    const isSpots = href === "#myclaims" || href === "/myclaims" || href === "#/myclaims" || route === "myclaims";
+    if (!isClaim && !isSpots) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    const pid = t.getAttribute("data-home-project") || t.getAttribute("data-project") || "";
+    if (!M.classList.contains("on")) open({ projectId: pid, mode: isSpots ? "spots" : "claim" });
+  }, true);
+
+  // Direct visits to /claim (and #claim deep links) also open the wallet popup
+  // right away so the visitor sees the small address prompt first.
+  setTimeout(function () {
+    try {
+      if (currentRoute === "claim" && !window.__claimFlowContinue && !M.classList.contains("on")) open({ mode: "claim" });
+    } catch (e) {}
+  }, 0);
 })();
 
 /* ==========================================================
