@@ -1218,7 +1218,7 @@ function _xlsxZip(files) {
   chunks.concat(central, [eocd]).forEach(function (c) { out.set(c, pos); pos += c.length; });
   return out;
 }
-function beliefXlsxBlob(sheetName, columns, rows) {
+function beliefXlsxBlob(sheetName, columns, rows, opts) {
   var cols = Array.isArray(columns) ? columns : [];
   var body = Array.isArray(rows) ? rows : [];
   var safeSheet = String(sheetName || "Wallets").replace(/[\[\]:*?\/\\]/g, " ").trim().slice(0, 31) || "Wallets";
@@ -1226,9 +1226,23 @@ function beliefXlsxBlob(sheetName, columns, rows) {
     return '<c r="' + _xlsxColName(ci) + ri + '"' + (style ? ' s="' + style + '"' : '') + ' t="inlineStr"><is><t xml:space="preserve">' + _xlsxEsc(val) + '</t></is></c>';
   };
   var colXml = '<cols>' + cols.map(function (c, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (Number(c.width) || 18) + '" customWidth="1"/>'; }).join("") + '</cols>';
-  var rowsXml = '<row r="1">' + cols.map(function (c, i) { return cellXml(i, 1, c.label, 1); }).join("") + '</row>';
-  body.forEach(function (r, ri) {
-    var rn = ri + 2;
+  var rowsXml = "";
+  var rowNum = 1;
+  if (!(opts && opts.noHeader)) {
+    rowsXml += '<row r="1">' + cols.map(function (c, i) { return cellXml(i, 1, c.label, 1); }).join("") + '</row>';
+    rowNum = 2;
+  }
+  body.forEach(function (r) {
+    var rn = rowNum++;
+    if (r && r.blank) { rowsXml += '<row r="' + rn + '"/>'; return; }
+    if (r && r.section) {
+      rowsXml += '<row r="' + rn + '">' + cellXml(0, rn, r.section, 2) + '</row>';
+      return;
+    }
+    if (r && r.header) {
+      rowsXml += '<row r="' + rn + '">' + cols.map(function (c, ci) { return cellXml(ci, rn, r.header[ci] != null ? r.header[ci] : "", 1); }).join("") + '</row>';
+      return;
+    }
     rowsXml += '<row r="' + rn + '">' + cols.map(function (c, ci) { return cellXml(ci, rn, r && r[ci] != null ? r[ci] : "", 0); }).join("") + '</row>';
   });
   var sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -1262,10 +1276,10 @@ function beliefXlsxBlob(sheetName, columns, rows) {
   var stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
-    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/><bgColor indexed="64"/></patternFill></fill></fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     '</styleSheet>';
   var coreXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -1286,6 +1300,34 @@ function beliefXlsxBlob(sheetName, columns, rows) {
   ];
   var bytes = _xlsxZip(files);
   return new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+/* Sectioned export helpers: when category = ALL, wallets are grouped as
+   "GTD Wallets" first, then "FCFS Wallets" (and "Spot Wallets" if present). */
+function beliefExportSectionsCsv(groups, columns, csvCellFn) {
+  var cell = csvCellFn || function (v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; };
+  var headerLine = columns.map(function (c) { return cell(c.label); }).join(",");
+  var lines = [];
+  (groups || []).forEach(function (g, gi) {
+    if (gi) lines.push("");
+    lines.push(g.title);
+    lines.push(headerLine);
+    (g.rows || []).forEach(function (r) {
+      lines.push(columns.map(function (c) { return cell(r[c.key]); }).join(","));
+    });
+  });
+  return lines.join("\r\n");
+}
+function beliefExportSectionsXlsxRows(groups, columns) {
+  var out = [];
+  (groups || []).forEach(function (g, gi) {
+    if (gi) out.push({ blank: true });
+    out.push({ section: g.title });
+    out.push({ header: columns.map(function (c) { return c.label; }) });
+    (g.rows || []).forEach(function (r) {
+      out.push(columns.map(function (c) { return r[c.key] != null ? r[c.key] : ""; }));
+    });
+  });
+  return out;
 }
 
 async function jsonp(params, timeoutMs) {
@@ -8968,8 +9010,23 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const rows = filteredClaims();
     return rows.map((r) => ({
       wallet: String(r.wallet || "").trim(),
-      xHandle: String(r.xHandle || r.handle || "").trim()
+      xHandle: String(r.xHandle || r.handle || "").trim(),
+      category: adClaimCategory(r)
     }));
+  }
+  function adExportGroups(rows) {
+    const defs = [["gtd", "GTD Wallets"], ["fcfs", "FCFS Wallets"], ["spot", "Spot Wallets"]];
+    const groups = defs.map(([key, title]) => ({
+      key: key,
+      title: title,
+      rows: rows.filter((r) => r.category === key)
+    })).filter((g) => g.rows.length > 0);
+    if (!groups.length) groups.push({ key: "all", title: "All Wallets", rows: [] });
+    return groups;
+  }
+  function adExportStatusLabel() {
+    const sf = $("#adStatusFilter") ? String($("#adStatusFilter").value || "") : "";
+    return sf === "pending" ? "Pending" : sf === "approved" ? "Approved" : sf === "removed" ? "Removed" : "All statuses";
   }
   function adDownloadBlob(blob, filename) {
     const a = document.createElement("a");
@@ -9013,20 +9070,30 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   }
   function adExportCsv() {
     const rows = adExportRows();
+    const cat = adExportCategory();
     const esc = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-    const csv = ['"Wallet Address","X Username"'].concat(rows.map((r) => esc(r.wallet) + "," + esc(r.xHandle))).join("\r\n");
+    let csv;
+    if (cat === "ALL") {
+      const cols = [{ key: "wallet", label: "Wallet Address" }, { key: "xHandle", label: "X Username" }];
+      csv = beliefExportSectionsCsv(adExportGroups(rows), cols, esc);
+    } else {
+      csv = ['"Wallet Address","X Username"'].concat(rows.map((r) => esc(r.wallet) + "," + esc(r.xHandle))).join("\r\n");
+    }
     adDownloadBlob(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), adExportFilename("csv"));
   }
   function adExportXls() {
     const rows = adExportRows();
     const cat = adExportCategory();
+    const cols = [
+      { key: "wallet", label: "Wallet Address", width: 34 },
+      { key: "xHandle", label: "X Username", width: 22 }
+    ];
     // Real .xlsx workbook (Office Open XML) — opens natively in Google Sheets, Excel and LibreOffice.
-    const blob = beliefXlsxBlob(cat + " Wallets", [
-      { label: "Wallet Address", width: 34 },
-      { label: "X Username", width: 22 }
-    ], rows.map((r) => [r.wallet, r.xHandle]));
+    const blob = cat === "ALL"
+      ? beliefXlsxBlob("ALL Wallets", cols, beliefExportSectionsXlsxRows(adExportGroups(rows), cols), { noHeader: true })
+      : beliefXlsxBlob(cat + " Wallets", cols, rows.map((r) => [r.wallet, r.xHandle]));
     adDownloadBlob(blob, adExportFilename("xlsx"));
-    try { adMsg("Exported " + rows.length + " wallet" + (rows.length === 1 ? "" : "s") + " for Google Sheets (.xlsx) — " + cat + ".", "ok"); } catch (e) {}
+    try { adMsg("Exported " + rows.length + " wallet" + (rows.length === 1 ? "" : "s") + " for Google Sheets (.xlsx) — " + cat + " · " + adExportStatusLabel() + ".", "ok"); } catch (e) {}
   }
   const adCsvBtn = $("#adExportCsvBtn");
   if (adCsvBtn) adCsvBtn.addEventListener("click", adExportCsv);
@@ -10463,7 +10530,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     mgrState.adminCampaign = camp || { id: campaignId, name: "Campaign" };
     showMgrView("admin");
     const wrap = document.getElementById("mgrAdminView");
-    wrap.innerHTML = '<div class="admin-head" style="margin-top:24px"><div><span class="eyebrow">Campaign admin</span><h1>' + esc(mgrState.adminCampaign.name) + '</h1><p class="sub" id="mgrAdminSub">Loading claims…</p></div><div class="row"><button class="btn btn-ghost btn-sm" id="mgrAdminBack" type="button">← Back</button><button class="btn btn-ghost btn-sm" id="mgrAdminRefresh" type="button">Refresh</button><select class="input" id="mgrAdminExportCategory" aria-label="Export category" style="width:auto;min-height:34px;padding:6px 10px"><option value="all">All claimants (ALL)</option><option value="gtd">GTD only</option><option value="fcfs">FCFS only</option></select><button class="btn btn-ghost btn-sm" id="mgrAdminXls" type="button" title="Downloads an .xlsx workbook that opens in Google Sheets">Export Google Sheets (.xlsx)</button><button class="btn btn-dark btn-sm" id="mgrAdminCsv" type="button" title="Downloads a CSV of the filtered category">Export CSV</button></div></div><div class="msg" id="mgrAdminMsg"></div>' +
+    wrap.innerHTML = '<div class="admin-head" style="margin-top:24px"><div><span class="eyebrow">Campaign admin</span><h1>' + esc(mgrState.adminCampaign.name) + '</h1><p class="sub" id="mgrAdminSub">Loading claims…</p></div><div class="row"><button class="btn btn-ghost btn-sm" id="mgrAdminBack" type="button">← Back</button><button class="btn btn-ghost btn-sm" id="mgrAdminRefresh" type="button">Refresh</button><select class="input" id="mgrAdminExportCategory" aria-label="Export category" style="width:auto;min-height:34px;padding:6px 10px"><option value="all">All claimants (ALL)</option><option value="gtd">GTD only</option><option value="fcfs">FCFS only</option></select><select class="input" id="mgrAdminExportStatus" aria-label="Export status" style="width:auto;min-height:34px;padding:6px 10px"><option value="">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="removed">Removed</option></select><button class="btn btn-ghost btn-sm" id="mgrAdminXls" type="button" title="Downloads an .xlsx workbook of the filtered category + status that opens in Google Sheets">Export Google Sheets (.xlsx)</button><button class="btn btn-dark btn-sm" id="mgrAdminCsv" type="button" title="Downloads a CSV of the filtered category + status">Export CSV</button></div></div><div class="msg" id="mgrAdminMsg"></div>' +
       '<div class="mgr-card" id="mgrRaffleBox" style="margin-top:18px">' +
         '<span class="eyebrow">Auto-raffle</span>' +
         '<h3 style="margin-top:8px;font-size:20px">Pick random winners</h3>' +
@@ -10781,13 +10848,26 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const v = el ? String(el.value || "all").toLowerCase() : "all";
     return v === "gtd" ? "GTD" : v === "fcfs" ? "FCFS" : "ALL";
   }
+  function mgrExportStatus() {
+    const adminView = document.getElementById("mgrAdminView");
+    const adminSel = document.getElementById("mgrAdminExportStatus");
+    const listSel = document.getElementById("mgrExportStatus");
+    const el = (adminView && !adminView.hidden && adminSel) ? adminSel : listSel;
+    const v = el ? String(el.value || "").toLowerCase() : "";
+    return (v === "pending" || v === "approved" || v === "removed") ? v : "";
+  }
+  function mgrExportStatusLabel(st) {
+    const v = String(st || "").toLowerCase();
+    return v === "pending" ? "Pending" : v === "approved" ? "Approved" : v === "removed" ? "Removed" : "All statuses";
+  }
   function mgrExportOpts() {
     const idEl = document.getElementById("mgrExportDiscordId");
     const userEl = document.getElementById("mgrExportDiscordUser");
     return {
       discordId: !!(idEl && idEl.checked),
       discordUser: !!(userEl && userEl.checked),
-      category: mgrExportCategory()
+      category: mgrExportCategory(),
+      status: mgrExportStatus()
     };
   }
   function mgrExportColumns(opts) {
@@ -10816,27 +10896,51 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const d = new Date();
     return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
   }
+  function mgrExportGroups(list, camp, cols) {
+    const defs = [["gtd", "GTD Wallets"], ["fcfs", "FCFS Wallets"], ["spot", "Spot Wallets"]];
+    const groups = defs.map(([key, title]) => ({
+      key: key,
+      title: title,
+      rows: (list || []).filter((c) => mgrClaimCategory(c, camp || {}) === key).map(mgrExportRow)
+    })).filter((g) => g.rows.length > 0);
+    if (!groups.length) groups.push({ key: "all", title: "All Wallets", rows: [] });
+    return groups;
+  }
   function mgrExportFile(claims, opts, camp, format) {
     const cols = mgrExportColumns(opts);
     const cat = (opts && opts.category) || "ALL";
     const catKey = cat.toLowerCase();
-    const list = (claims || []).filter((c) => catKey === "all" || mgrClaimCategory(c, camp || {}) === catKey);
+    const statusKey = String((opts && opts.status) || "").toLowerCase();
+    const statusOk = (c) => {
+      if (!statusKey) return true;
+      const st = String(c.status || "pending").toLowerCase();
+      if (statusKey === "removed") return st === "removed" || st === "rejected";
+      return st === statusKey;
+    };
+    const list = (claims || []).filter((c) => (catKey === "all" || mgrClaimCategory(c, camp || {}) === catKey) && statusOk(c));
     const rows = list.map(mgrExportRow);
+    const statusLabel = mgrExportStatusLabel(statusKey);
     const projName = (camp && (camp.name || camp.slug)) || (list[0] && (list[0].campaignName || list[0].campaignSlug)) || "campaign";
     const base = mgrSlug(projName) + "-" + cat + "-wallets-" + mgrExportStamp();
     if (format === "csv") {
-      const csv = [cols.map((c) => csvCell(c.label)).join(",")]
-        .concat(rows.map((r) => cols.map((c) => csvCell(r[c.key])).join(",")))
-        .join("\r\n");
+      let csv;
+      if (cat === "ALL") {
+        csv = beliefExportSectionsCsv(mgrExportGroups(list, camp, cols), cols, csvCell);
+      } else {
+        csv = [cols.map((c) => csvCell(c.label)).join(",")]
+          .concat(rows.map((r) => cols.map((c) => csvCell(r[c.key])).join(",")))
+          .join("\r\n");
+      }
       mgrDownloadBlob(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), base + ".csv");
-      return { count: rows.length, filename: base + ".csv", category: cat };
+      return { count: rows.length, filename: base + ".csv", category: cat, status: statusKey, statusLabel: statusLabel };
     }
     // Real .xlsx workbook (Office Open XML) — opens natively in Google Sheets, Excel and LibreOffice.
     const xlsxCols = cols.map((c) => ({ label: c.label, width: Math.max(16, Math.round((Number(c.width) || 160) / 8)) }));
-    const xlsxRows = rows.map((r) => cols.map((c) => r[c.key]));
-    const blob = beliefXlsxBlob(cat + " Wallets", xlsxCols, xlsxRows);
+    const blob = cat === "ALL"
+      ? beliefXlsxBlob("ALL Wallets", xlsxCols, beliefExportSectionsXlsxRows(mgrExportGroups(list, camp, cols), cols), { noHeader: true })
+      : beliefXlsxBlob(cat + " Wallets", xlsxCols, rows.map((r) => cols.map((c) => r[c.key])));
     mgrDownloadBlob(blob, base + ".xlsx");
-    return { count: rows.length, filename: base + ".xlsx", category: cat };
+    return { count: rows.length, filename: base + ".xlsx", category: cat, status: statusKey, statusLabel: statusLabel };
   }
   async function mgrExportForCampaign(campaignId, format, opts) {
     const msgEl = document.getElementById("mgrExportMsg") || document.getElementById("mgrAdminMsg");
@@ -10860,7 +10964,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       }
       const out = mgrExportFile(claims, opts || mgrExportOpts(), camp || {}, format);
       const fmtLabel = String(format).toLowerCase() === "csv" ? "CSV" : "Google Sheets (.xlsx)";
-      setM("Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as " + fmtLabel + " (" + out.category + ").", "ok");
+      setM("Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as " + fmtLabel + " (" + out.category + ", " + out.statusLabel + ").", "ok");
     } catch (e) {
       setM((e && e.message) || "Couldn’t export wallets.", "err");
     } finally {
@@ -10873,7 +10977,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const claims = mgrState.adminClaims || [];
     const out = mgrExportFile(claims, opts, camp, "csv");
     const m = document.getElementById("mgrAdminMsg");
-    if (m) { m.textContent = "Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as CSV (" + out.category + ")."; m.className = "msg show ok"; }
+    if (m) { m.textContent = "Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as CSV (" + out.category + ", " + out.statusLabel + ")."; m.className = "msg show ok"; }
   }
   function exportClaimsXls() {
     const camp = mgrState.adminCampaign || {};
@@ -10881,7 +10985,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const claims = mgrState.adminClaims || [];
     const out = mgrExportFile(claims, opts, camp, "xlsx");
     const m = document.getElementById("mgrAdminMsg");
-    if (m) { m.textContent = "Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as Google Sheets (.xlsx) (" + out.category + ")."; m.className = "msg show ok"; }
+    if (m) { m.textContent = "Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as Google Sheets (.xlsx) (" + out.category + ", " + out.statusLabel + ")."; m.className = "msg show ok"; }
   }
   function wireManagerExportButtons() {
     const xls = document.getElementById("mgrExportXlsBtn");
