@@ -170,6 +170,37 @@
     + '.f3d-odd.nft b{color:#FFE08A}'
     + '.f3d-odd.lose{background:rgba(255,255,255,.03);color:#C9D8CF;border-color:rgba(255,255,255,.10)}'
     + '.f3d-odd.lose b{color:#9AB3A5}'
+
+    + '/* ---------- styled game list ---------- */'
+    + '.f3d-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}'
+    + '.f3d-card{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 13px;background:linear-gradient(135deg,rgba(18,183,106,.10),rgba(6,17,13,.96));border:1px solid rgba(245,197,66,.28)}'
+    + '.f3d-card:hover{transform:translateY(-3px)}'
+    + '.f3d-card .f3d-ico{flex:0 0 64px;width:64px;height:64px;margin:0;border-radius:14px}'
+    + '.f3d-card .f3d-ico svg{width:50px;height:50px}'
+    + '.f3d-card .f3d-cbody{flex:1 1 auto;min-width:0}'
+    + '.f3d-card h4{margin:0 0 2px;font-size:15px}'
+    + '.f3d-card p{margin:0 0 7px;min-height:0;font-size:11px}'
+    + '.f3d-card .f3d-play{padding:5px 12px;font-size:11px}'
+    + '.f3d-card .f3d-tag{position:absolute;top:9px;right:10px;font-family:var(--mono);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:#FFE08A;background:rgba(245,197,66,.14);border:1px solid rgba(245,197,66,.35);border-radius:999px;padding:2px 7px}'
+    + '.f3d-domreel{position:absolute;inset:0;display:none;z-index:5;padding:14px;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:radial-gradient(520px 280px at 50% 25%,#123B2B 0%,#07130F 70%)}'
+    + '.f3d-domreel.on{display:flex}'
+    + '.f3d-reel-top{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}'
+    + '.f3d-ochip{font-family:var(--mono);font-size:9.5px;font-weight:700;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#CFE0D5}'
+    + '.f3d-ochip.on{background:linear-gradient(180deg,#FFE08A,#E8B230);border-color:#FFE08A;color:#1A1203}'
+    + '.f3d-reelbox{display:flex;align-items:center;justify-content:center;gap:6px;width:min(100%,460px);padding:10px;border-radius:999px;background:linear-gradient(180deg,#10261E,#07130F);border:2px solid rgba(245,197,66,.55);box-shadow:0 18px 40px -20px rgba(0,0,0,.9),inset 0 0 28px rgba(0,0,0,.6)}'
+    + '.f3d-reel{flex:1 1 0;height:108px;border-radius:14px;background:#F6F1E6;color:#121A17;display:grid;place-items:center;overflow:hidden;border:2px solid rgba(245,197,66,.7);box-shadow:inset 0 8px 16px rgba(0,0,0,.18);position:relative}'
+    + '.f3d-reel .ri{display:flex;flex-direction:column;align-items:center;gap:3px;font-family:var(--display);font-weight:700;font-size:27px;line-height:1;text-align:center}'
+    + '.f3d-reel .ri small{font-family:var(--body);font-weight:700;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#5A4A2A}'
+    + '.f3d-reel .ri.nft img{width:56px;height:56px;border-radius:9px;object-fit:cover;border:2px solid #C9A860}'
+    + '.f3d-reel .ri.pts{color:#3F7A4E}'
+    + '.f3d-reel .ri.coin b{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#FFE08A,#C9962B);border:3px solid #8E6A1F;color:#3B2606;font-size:24px}'
+    + '.f3d-reel .ri.lose{color:#A8321F}'
+    + '.f3d-reel.spinning .ri{animation:f3dReelSpin .16s linear infinite}'
+    + '@keyframes f3dReelSpin{0%{transform:translateY(-10px);opacity:.35}50%{transform:translateY(0);opacity:1}100%{transform:translateY(10px);opacity:.35}}'
+    + '.f3d-reel-lever{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:4px;color:#FFE08A;font-size:10px;font-weight:800}'
+    + '.f3d-reel-lever b{width:14px;height:44px;border-radius:8px;background:linear-gradient(180deg,#FFE08A,#B8862A);border:1px solid rgba(0,0,0,.3);box-shadow:0 0 10px rgba(245,197,66,.5)}'
+    + '.f3d-reel-hint{font-size:11px;color:#9AB3A5;text-align:center;min-height:15px}'
+    + '@media(max-width:560px){.f3d-reel{height:84px}.f3d-reel .ri{font-size:22px}.f3d-reel .ri.nft img{width:44px;height:44px}.f3d-reel .ri.coin b{width:40px;height:40px;font-size:19px}.f3d-domreel{padding:8px;gap:8px}}'
     + '.f3d-odd .dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:8px;vertical-align:middle}'
     + '.f3d-arcside .f3d-arcnote{margin-top:12px;padding:9px 11px;border-radius:12px;background:rgba(43,224,122,.10);border:1px solid rgba(43,224,122,.35);color:#B8FFD8;font-size:11px;line-height:1.4;font-weight:600}'
     + '@media(max-width:900px){'
@@ -498,14 +529,14 @@
     return w;
   }
   function outIndex(o) { if (o === "lose") return 0; if (o === "nft") return 1; var n = parseInt(String(o).replace("+", ""), 10) || 3, i = [3, 6, 9, 12, 15].indexOf(n); return i >= 0 ? i + 2 : 2; }
-  var TITLES = { coin: "Coin Flip", wheel: "Prize Wheel", box: "Mystery Box", cards: "Card Pick" };
+  var TITLES = { coin: "Coin Flip", reel: "Flip Your Luck", box: "Mystery Box", cards: "Card Pick" };
 
   function setMode(mode) {
     S.mode = mode;
     document.querySelectorAll(".f3d-mbtn").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-mode") === mode); });
     var pts = $("f3dPtsWrap"), nft = $("f3dNftWrap"), go = $("f3dGo"), hint = $("f3dHint");
     var g = S.game;
-    var label = { coin: "Flip", wheel: "Spin", box: "Open Box", cards: "Reveal Card" }[g] || "Play";
+    var label = { coin: "Flip", reel: "Flip", box: "Open Box", cards: "Reveal Card" }[g] || "Play";
     if (go) go.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>' + label;
     if (go) go.className = "f3d-go" + (g === "box" ? " gold" : "");
     if (pts) pts.style.display = mode === "points" ? "flex" : "none";
@@ -515,7 +546,7 @@
       if (g === "cards") hint.innerHTML = "Pick a Card<small>Reveal your reward!</small>";
       else hint.innerHTML = "";
     }
-    if (mode === "points") msg(g === "coin" ? "Choose Heads or Tails, set your wager and press Flip." : g === "wheel" ? "Set your wager and press Spin." : g === "box" ? "Set your wager and press Open Box." : "Pick a card, set your wager and press Reveal Card.");
+    if (mode === "points") msg(g === "coin" ? "Choose Heads or Tails, set your wager and press Flip." : g === "reel" ? "Set your wager and press Flip — match your luck on the reels." : g === "box" ? "Set your wager and press Open Box." : "Pick a card, set your wager and press Reveal Card.");
     else msg("Choose one of your BELIEF NFTs, then press " + label + " — the vault decides on-chain.");
   }
 
@@ -573,13 +604,16 @@
     var side = $("f3dArcSide"); if (!side) return;
     var w = weights();
     var cols = ["#9AB3A5", "#F5C542", "#2BE07A", "#1E9E68", "#2BE07A", "#1E9E68", "#9AB3A5"];
-    var labels = ["Lose", "NFT", "+3 pts", "+6 pts", "+9 pts", "+12 pts", "+15 pts"];
+    var labels = ["Lose", "NFT win", "+3 pts", "+6 pts", "+9 pts", "+12 pts", "+15 pts"];
+    var pays = ["0 pts", "1x NFT", "3 pts", "6 pts", "9 pts", "12 pts", "15 pts"];
     var rows = "";
-    for (var i = 0; i < 7; i++) {
+    var order = [1, 6, 5, 4, 3, 2, 0];
+    for (var k = 0; k < order.length; k++) {
+      var i = order[k];
       var cls = i === 1 ? " nft" : (i === 0 ? " lose" : "");
-      rows += '<div class="f3d-odd' + cls + '"><span><span class="dot" style="background:' + cols[i] + '"></span>' + labels[i] + '</span><b>' + w[i] + '%</b></div>';
+      rows += '<div class="f3d-odd' + cls + '"><span><span class="dot" style="background:' + cols[i] + '"></span>' + labels[i] + '</span><b>' + w[i] + '% · ' + pays[i] + '</b></div>';
     }
-    side.innerHTML = '<h5>Rewards &amp; Odds</h5><p>Decided on-chain — the vault rolls the result before the animation lands.</p><div class="f3d-odds-list">' + rows + '</div><div class="f3d-arcnote">NFT win pays a random BELIEF NFT from the vault. Points wins keep your NFT in your wallet. Lose sends it to the treasury.</div>';
+    side.innerHTML = '<h5>On-chain odds</h5><p>Outcome · chance · payout — set by the vault owner and decided on-chain before the reels land.</p><div class="f3d-odds-list">' + rows + '</div><div class="f3d-arcnote">NFT win pays a random BELIEF NFT from the vault. Points wins keep your NFT in your wallet. Lose sends it to the treasury.</div>';
   }
 
   function openDrawer() {
@@ -640,14 +674,22 @@
     var stage = $("f3dStage"); if (!stage) return;
     hideResult();
     var dom = $("f3dDomCards");
+    var dreel = $("f3dDomReel");
     if (dom) dom.classList.toggle("on", g === "cards");
+    if (dreel) dreel.classList.toggle("on", g === "reel");
     if (g === "cards") {
       // CSS 3D cards (no WebGL needed)
       var cvs = stage.querySelector("canvas"); if (cvs) cvs.style.display = "none";
       resetDomCards();
       return;
     }
+    if (g === "reel") {
+      var cvsR = stage.querySelector("canvas"); if (cvsR) cvsR.style.display = "none";
+      resetDomReel();
+      return;
+    }
     if (dom) dom.classList.remove("on");
+    if (dreel) dreel.classList.remove("on");
     var cvsOld = stage.querySelector("canvas"); if (cvsOld) cvsOld.style.display = "";
     // wait for the fullscreen panel to finish laying out before sizing the renderer
     requestAnimationFrame(function () { requestAnimationFrame(function () { loadSceneNow(g); }); });
@@ -661,7 +703,6 @@
       var fb = $("f3dFb"); if (fb) fb.classList.remove("on");
       S.result = null; var cam = S.camera;
       if (g === "coin") { cam.position.set(0, 0.75, 6.8); cam.lookAt(0, 0.05, 0); S.assets = buildCoin(); loop(function (t) { var a = S.assets.group; a.rotation.y = Math.sin(t * 0.8) * 0.26; a.rotation.x = Math.sin(t * 1.1) * 0.06; a.position.y = 0.1 + Math.sin(t * 1.6) * 0.05; }); }
-      if (g === "wheel") { cam.position.set(0, 0.9, 6.4); cam.lookAt(0, 0.15, 0); S.assets = buildWheel(weights()); loop(function (t) { S.assets.group.rotation.y = Math.sin(t * 0.6) * 0.05; }); }
       if (g === "box") { cam.position.set(0, 1.3, 6.0); cam.lookAt(0, 0.1, 0); S.assets = buildBox(); loop(function (t) { S.assets.group.rotation.y = Math.sin(t * 0.7) * 0.22; }); }
       if (g === "cards") { cam.position.set(0, 0.5, 5.4); cam.lookAt(0, 0.05, 0); S.assets = buildCards(); loop(function (t) { S.assets.cards.forEach(function (c, i) { c.position.y = 0.1 + Math.sin(t * 1.4 + i * 0.8) * 0.04; }); }); }
       var cv = S.renderer.domElement;
@@ -749,10 +790,10 @@
       var _nr = $("flNftResult"); if (_nr) { _nr.textContent = ""; _nr.className = "flip-result"; }
     } catch (e) {}
     S.prevNft = ""; S.prevNftMsg = ""; S.prevPtsMsg = "";
-    msg(g === "coin" ? "Flipping the coin…" : g === "wheel" ? "Spinning the wheel…" : g === "box" ? "Opening the box…" : "Revealing your card…");
+    msg(g === "coin" ? "Flipping the coin…" : g === "reel" ? "Spinning the reels…" : g === "box" ? "Opening the box…" : "Revealing your card…");
     var t0 = performance.now();
     sfx.spin(); vibrate(12);
-    if (g === "coin") animCoin(); if (g === "wheel") animWheel(); if (g === "box") animBox(); if (g === "cards") animCards();
+    if (g === "coin") animCoin(); if (g === "reel") animReel(); if (g === "box") animBox(); if (g === "cards") animCards();
     var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
     try { if (typeof window.__flipOnShow === "function") await Promise.race([window.__flipOnShow(), new Promise(function (r) { setTimeout(r, 2500); })]); } catch (e0) {}
     if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
@@ -760,7 +801,7 @@
     if (!btn) { busy(false); msg("Connect your wallet to use NFT mode, or switch to Points.", "err"); return; }
     S.retried = false; S.clickAt = performance.now();
     try { if (btn.disabled) btn.disabled = false; btn.click(); } catch (e1) {}
-    var minDur = g === "coin" ? 1500 : g === "box" ? 1600 : g === "wheel" ? 2400 : 800;
+    var minDur = g === "coin" ? 1500 : g === "box" ? 1600 : g === "reel" ? 2100 : 800;
     var maxWait = S.mode === "points" ? 25000 : 120000;
     var poll = setInterval(function () {
       // surface app errors immediately (no NFT selected, wallet rejected, wrong network, …)
@@ -850,25 +891,54 @@
       }
     })();
   }
-  function animWheel() {
-    var a = S.assets; if (!a || !a.group) return;
-    sfx.wheel();
-    var t0 = performance.now(), dur = 2300, settled = false;
+  function resetDomReel() {
+    var r = $("f3dDomReel"); if (!r) return;
+    r.querySelectorAll(".f3d-reel").forEach(function (x) { x.classList.remove("spinning"); });
+    var cells = r.querySelectorAll(".f3d-reel .ri");
+    cells.forEach(function (c, i) { c.className = "ri " + (i === 1 ? "pts" : "coin"); c.innerHTML = i === 1 ? "+9<small>pts</small>" : "<b>B</b>"; });
+    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Press Flip to spin the reels";
+    r.querySelectorAll(".f3d-ochip").forEach(function (c) { c.classList.remove("on"); });
+  }
+  function paintReelOutcome(out) {
+    var r = $("f3dDomReel"); if (!r) return;
+    var cells = r.querySelectorAll(".f3d-reel .ri");
+    var html;
+    if (out === "nft") html = "<img src='art-1.jpeg' alt='NFT'><span>NFT</span>";
+    else if (out === "lose") html = "LOSE<small>treasury</small>";
+    else if (out === "win") html = "WIN<small>doubled</small>";
+    else html = "+" + String(out).replace("+", "") + "<small>pts</small>";
+    if (cells[1]) {
+      cells[1].className = "ri " + (out === "nft" ? "nft" : out === "lose" ? "lose" : "pts");
+      cells[1].innerHTML = html;
+    }
+    var h = r.querySelector(".f3d-reel-hint");
+    if (h) h.textContent = out === "lose" ? "No luck — better next time." : "You won! Result confirmed.";
+  }
+  function animReel() {
+    var r = $("f3dDomReel"); if (!r) return;
+    sfx.spin();
+    var reels = r.querySelectorAll(".f3d-reel");
+    reels.forEach(function (x) { x.classList.add("spinning"); });
+    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Spinning…";
+    vibrate(12);
+    var t0 = performance.now(), settled = false, w = null;
     (function frame() {
-      var p = Math.min(1, (performance.now() - t0) / dur), e = 1 - Math.pow(1 - p, 3);
-      a.group.rotation.y = e * Math.PI * 2 * 6;
+      var p = Math.min(1, (performance.now() - t0) / 1900);
+      if (p < 1 && Math.random() < 0.25) {
+        r.querySelectorAll(".f3d-reel .ri").forEach(function (c, i) {
+          var syms = i === 1 ? ["+3", "+6", "+9", "+12", "+15"] : ["B", "NFT", "★", "B"];
+          var sym = syms[Math.floor(Math.random() * syms.length)];
+          c.className = "ri " + (i === 1 ? "pts" : "coin");
+          c.innerHTML = i === 1 ? sym + "<small>pts</small>" : "<b>" + sym + "</b>";
+        });
+      }
       if (p >= 1 && !settled) {
         settled = true; sfx.land();
-        var w = setInterval(function () {
+        reels.forEach(function (x) { x.classList.remove("spinning"); });
+        w = setInterval(function () {
           if (!S.result) return;
           clearInterval(w);
-          var wts = weights(), idx = outIndex(S.result.outcome), acc = 0;
-          for (var i = 0; i < idx; i++) acc += wts[i];
-          var mid = (acc + wts[idx] / 2) / 100 * Math.PI * 2;
-          var from = a.group.rotation.y;
-          var want = -mid - Math.PI / 2 + Math.round(from / (Math.PI * 2)) * Math.PI * 2 + Math.PI * 2;
-          var s0 = performance.now();
-          (function tick() { var q = Math.min(1, (performance.now() - s0) / 500); a.group.rotation.y = from + (want - from) * (1 - Math.pow(1 - q, 3)); if (q < 1) requestAnimationFrame(tick); })();
+          paintReelOutcome(S.result.outcome);
         }, 60);
       } else if (p < 1) requestAnimationFrame(frame);
     })();
@@ -926,11 +996,13 @@
   var GAME_ICON = {
     coin: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#F5C542" stroke="#FFF0C0" stroke-width="3"/><circle cx="32" cy="32" r="18" fill="none" stroke="#9A6B12" stroke-width="2"/><text x="32" y="41" text-anchor="middle" font-size="24" font-family="Georgia" font-weight="700" fill="#3B2606">B</text></svg>',
     box: '<svg viewBox="0 0 64 64"><rect x="11" y="28" width="42" height="25" rx="4" fill="#0F2A20" stroke="#F5C542" stroke-width="3"/><rect x="9" y="19" width="46" height="11" rx="3" fill="#F5C542"/><rect x="29" y="19" width="6" height="34" fill="#F5C542"/><text x="32" y="45" text-anchor="middle" font-size="14" font-family="Georgia" font-weight="700" fill="#FFE08A">?</text></svg>',
-    wheel: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="23" fill="#12B76A" stroke="#F5C542" stroke-width="4"/><path d="M32 32L32 9A23 23 0 0 1 52 22Z" fill="#F5C542"/><path d="M32 32L52 22A23 23 0 0 1 50 48Z" fill="#0C3A2A"/><circle cx="32" cy="32" r="7" fill="#08130F" stroke="#F5C542" stroke-width="3"/><text x="32" y="36" text-anchor="middle" font-size="9" font-family="Georgia" font-weight="700" fill="#F5C542">B</text><path d="M32 3l5 9H27z" fill="#FFE08A"/></svg>',
+    reel: '<svg viewBox="0 0 64 64"><rect x="6" y="14" width="46" height="36" rx="9" fill="#0B1B15" stroke="#F5C542" stroke-width="3"/><rect x="12" y="20" width="10" height="24" rx="3" fill="#F6F1E6"/><rect x="24" y="20" width="10" height="24" rx="3" fill="#F6F1E6"/><rect x="36" y="20" width="10" height="24" rx="3" fill="#F6F1E6"/><text x="17" y="37" text-anchor="middle" font-size="10" font-family="Georgia" font-weight="700" fill="#B9532A">B</text><text x="29" y="37" text-anchor="middle" font-size="9" font-family="Georgia" font-weight="700" fill="#3F7A4E">+9</text><text x="41" y="37" text-anchor="middle" font-size="9" font-family="Georgia" font-weight="700" fill="#3F7A4E">B</text><rect x="50" y="28" width="4" height="14" rx="2" fill="#FFE08A"/><circle cx="52" cy="24" r="4" fill="#FFE08A"/></svg>',
     cards: '<svg viewBox="0 0 64 64"><rect x="10" y="14" width="24" height="36" rx="4" transform="rotate(-10 22 32)" fill="#0B1B15" stroke="#F5C542" stroke-width="3"/><rect x="28" y="14" width="24" height="36" rx="4" transform="rotate(8 40 32)" fill="#0E2A1F" stroke="#F5C542" stroke-width="3"/><text x="40" y="38" text-anchor="middle" font-size="16" font-family="Georgia" font-weight="700" fill="#F5C542" transform="rotate(8 40 32)">B</text></svg>'
   };
   function pickCard(g) {
-    return '<button class="f3d-card" type="button" data-game="' + g + '"><div class="f3d-ico">' + GAME_ICON[g] + '</div><h4>' + TITLES[g] + '</h4><p>' + ({ coin: "Heads or Tails?", wheel: "Spin & Win Big!", box: "Win Amazing Rewards!", cards: "Pick a Card & Win!" })[g] + '</p><span class="f3d-play">Play <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></button>';
+    var desc = { coin: "Call Heads or Tails — classic 3D coin flip", reel: "Flip your luck — slots, points & NFT wins", box: "Open the mystery vault box", cards: "Pick a card, reveal your reward" }[g] || "";
+    var tag = { coin: "3D Coin", reel: "New", box: "Box", cards: "Cards" }[g] || "";
+    return '<button class="f3d-card" type="button" data-game="' + g + '"><span class="f3d-tag">' + tag + '</span><div class="f3d-ico">' + GAME_ICON[g] + '</div><div class="f3d-cbody"><h4>' + TITLES[g] + '</h4><p>' + desc + '</p><span class="f3d-play">Play <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div></button>';
   }
   function build() {
     var view = document.getElementById("view-flip");
@@ -943,7 +1015,7 @@
       + '  <div class="f3d-head"><div class="f3d-brand"><i>B</i>BELIEF <em>NFT</em></div><button class="f3d-x" type="button" id="f3dClose" aria-label="Close games">✕</button></div>'
       + '  <div class="f3d-title"><h3>Choose Your <em>Game</em></h3><p>Pick a game and start playing!</p></div>'
       + '  <div class="f3d-gate" id="f3dGate"><span>Connect your wallet to play the games</span><button type="button" id="f3dGateBtn">Connect Wallet</button></div>'
-      + '  <div class="f3d-cards">' + pickCard("coin") + pickCard("box") + pickCard("wheel") + pickCard("cards") + '</div>'
+      + '  <div class="f3d-cards">' + pickCard("coin") + pickCard("reel") + pickCard("box") + pickCard("cards") + '</div>'
       + '  <div class="f3d-prizes"><span class="f3d-prizes-t">What you can win</span>'
       + '    <span class="f3d-pz nft">NFT <small>a BELIEF NFT from the vault</small></span>'
       + '    <span class="f3d-pz">+3 pts</span><span class="f3d-pz">+6 pts</span><span class="f3d-pz">+9 pts</span><span class="f3d-pz">+12 pts</span><span class="f3d-pz">+15 pts</span>'
@@ -956,7 +1028,7 @@
       + '    <span class="f3d-gtitle" id="f3dGTitle"></span>'
       + '    <span class="f3d-bal" id="f3dBal">0 pts</span>'
       + '  </div>'
-      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div><div class="f3d-domcards" id="f3dDomCards"><div class="f3d-dcard" data-dc="0"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="1"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="2"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dhint" id="f3dCardHint">Tap a card to pick it</div></div><div class="f3d-res" id="f3dRes"></div></div>'
+      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div><div class="f3d-domreel" id="f3dDomReel"><div class="f3d-reel-top"><span class="f3d-ochip">NFT win</span><span class="f3d-ochip">+3</span><span class="f3d-ochip">+6</span><span class="f3d-ochip on">+9</span><span class="f3d-ochip">+12</span><span class="f3d-ochip">+15</span><span class="f3d-ochip">Lose</span></div><div class="f3d-reelbox"><div class="f3d-reel"><div class="ri coin"><b>B</b></div></div><div class="f3d-reel"><div class="ri pts">+9<small>pts</small></div></div><div class="f3d-reel"><div class="ri coin"><b>B</b></div></div><div class="f3d-reel-lever"><b></b>SPIN</div></div><div class="f3d-reel-hint">Press Flip to spin the reels</div></div><div class="f3d-domcards" id="f3dDomCards"><div class="f3d-dcard" data-dc="0"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="1"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="2"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dhint" id="f3dCardHint">Tap a card to pick it</div></div><div class="f3d-res" id="f3dRes"></div></div>'
       + '  <div class="f3d-mode">'
       + '    <button class="f3d-mbtn on" type="button" data-mode="points"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v8"/></svg>Play with Points</button>'
       + '    <button class="f3d-mbtn" type="button" data-mode="nft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 15l4-4 4 4 3-3 5 5"/></svg>Play with NFT</button>'
