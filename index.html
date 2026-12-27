@@ -1554,11 +1554,14 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
           </div>
           <div class="toolbar">
             <input class="input" id="adSearchInput" type="search" placeholder="Search handle or wallet…">
-            <select class="input" id="adTierFilter">
-              <option value="">All tiers</option>
-              <option value="fcfs">FCFS</option>
-              <option value="gtd">GTD</option>
-              <option value="spot">Spot</option>
+            <select class="input" id="adTierFilter" aria-label="Filter by claim category">
+              <option value="">All claimants</option>
+              <option value="gtd">GTD claimants only</option>
+              <option value="fcfs">FCFS claimants only</option>
+              <option value="spot">Spot claimants</option>
+            </select>
+            <select class="input" id="adProjectFilter" aria-label="Filter by project">
+              <option value="">All projects</option>
             </select>
             <select class="input" id="adStatusFilter">
               <option value="">All statuses</option>
@@ -1572,10 +1575,10 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
           <div class="mgr-card" id="adRaffleBox" style="margin-top:16px">
             <span class="eyebrow">Auto-raffle</span>
             <h3 style="margin-top:8px;font-size:20px">Pick random winners</h3>
-            <p class="sub" style="margin-top:6px">Randomly selects pending claims (Fisher-Yates, server-side), marks them approved and respects the project’s GTD/FCFS caps. The pinned owner wallet is never entered.</p>
+            <p class="sub" style="margin-top:6px">Randomly selects pending claims for the selected project only — GTD Only, FCFS Only, or All Claimants — marks them approved and respects the project’s GTD/FCFS caps. The pinned owner wallet is never entered.</p>
             <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px;align-items:flex-end">
               <div class="field" style="margin-top:0;min-width:180px"><label for="adRaffleProject">Project</label><select class="input" id="adRaffleProject"></select></div>
-              <div class="field" style="margin-top:0;min-width:120px"><label for="adRaffleTier">Tier</label><select class="input" id="adRaffleTier"><option value="gtd">GTD</option><option value="fcfs">FCFS</option></select></div>
+              <div class="field" style="margin-top:0;min-width:160px"><label for="adRaffleTier">Raffle category</label><select class="input" id="adRaffleTier"><option value="gtd">GTD Only</option><option value="fcfs">FCFS Only</option><option value="all">All Claimants</option></select></div>
               <div class="field" style="margin-top:0;width:110px"><label for="adRaffleCount">Winners (N)</label><input class="input mono" id="adRaffleCount" type="number" min="1" step="1" value="1"></div>
               <button class="btn btn-sienna btn-sm" id="adRaffleBtn" type="button">Pick winners</button>
               <button class="btn btn-ghost btn-sm" id="adRaffleCopyBtn" type="button" hidden>Copy winners</button>
@@ -1587,7 +1590,7 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
             <table>
               <thead>
                 <tr>
-                  <th>Time</th><th>Project</th><th>X handle</th><th>Wallet</th><th>NFTs</th><th>Tier</th><th>Status</th><th>Actions</th>
+                  <th>Time</th><th>Project</th><th>X username</th><th>Wallet address</th><th>NFTs</th><th>Category</th><th>Status</th><th>Actions</th>
                 </tr>
               </thead>
               <tbody id="adClaimsBody"></tbody>
