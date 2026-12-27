@@ -12297,10 +12297,43 @@ async function beliefEvaluateClaim(project, wallet) {
   return { eligible: false, badge: "Not eligible", reasonHtml: msg, spots: spots };
 }
 
+/* Live spot availability for a project: reports whether GTD / FCFS / Spot are full. */
+function beliefSpotAvailability(project, stats) {
+  if (!project) return null;
+  const mode = projectSpotMode(project);
+  const pc = (stats && stats.byProject && stats.byProject[project.id]) || {};
+  const cats = [];
+  const pushCat = (key, label, cap, used) => {
+    const c = Number(cap) || 0;
+    const u = Number(used) || 0;
+    const full = c > 0 && u >= c;
+    cats.push({ key: key, label: label, cap: c, used: u, full: full, remaining: c > 0 ? Math.max(0, c - u) : null });
+  };
+  if (mode === "spot") pushCat("spot", "Spot", project.spotCap, pc.spot);
+  else if (mode === "gtd") pushCat("gtd", "GTD", project.gtdCap, pc.gtd);
+  else if (mode === "fcfs") pushCat("fcfs", "FCFS", project.fcfsCap, pc.fcfs);
+  else {
+    pushCat("gtd", "GTD", project.gtdCap, pc.gtd);
+    pushCat("fcfs", "FCFS", project.fcfsCap, pc.fcfs);
+  }
+  const fullCats = cats.filter((c) => c.full);
+  const openCats = cats.filter((c) => !c.full);
+  return { cats: cats, fullCats: fullCats, openCats: openCats, allFull: cats.length > 0 && openCats.length === 0, anyFull: fullCats.length > 0 };
+}
+function beliefSpotFullHtml(project, avail) {
+  const name = esc(project && project.name || "this project");
+  const fullNames = avail.fullCats.map((c) => c.label).join(" and ");
+  const openTxt = avail.openCats.map((c) => c.label + (c.remaining !== null ? " (" + c.remaining + " remaining)" : " (open)")).join(" and ");
+  if (avail.allFull) {
+    return { badge: "Spot Full", html: "<b>" + name + "</b> is fully booked — <b>" + fullNames + "</b> spot" + (avail.fullCats.length > 1 ? "s are" : " is") + " full. No more claims can be accepted right now. If a claim is removed, a spot may open up again." };
+  }
+  return { badge: fullNames + " full", html: "<b>" + fullNames + "</b> spot" + (avail.fullCats.length > 1 ? "s are" : " is") + " full for <b>" + name + "</b>. <b>" + openTxt + "</b> — you can still claim there if you qualify." };
+}
+
 (function claimSpotModalInit() {
   const M = document.getElementById("claimSpotModal");
   if (!M) return;
-  const cs = { project: null, mode: "claim", wallet: "", result: null, tasks: [], taskState: {}, busy: false };
+  const cs = { project: null, mode: "claim", wallet: "", result: null, tasks: [], taskState: {}, busy: false, avail: null };
   const $id = (x) => document.getElementById(x);
   function currentProjects() {
     let list = [];
@@ -12349,12 +12382,46 @@ async function beliefEvaluateClaim(project, wallet) {
       inp.placeholder = "0x… or Solana address";
     }
     resetForWallet();
+    cs.avail = null;
+    const notice = $id("csFullNotice");
+    if (notice) notice.hidden = true;
     M.hidden = false;
     // Force a style flush so the transition starts smoothly without a flash.
     void M.offsetWidth;
     M.classList.add("on");
     setTimeout(function () { const i = $id("csWalletInput"); if (i && !i.value) { try { i.focus(); } catch (e) {} } }, 20);
+    if (cs.mode === "claim" && project) refreshSpotAvailability(project);
     if (opts.autoVerify && inp && inp.value.trim()) setTimeout(function () { verify(); }, 40);
+  }
+  function applySpotAvailability(project, avail) {
+    if (!project || !avail || cs.mode !== "claim" || !cs.project || cs.project.id !== project.id) return;
+    cs.avail = avail;
+    const notice = $id("csFullNotice");
+    const badge = $id("csFullBadge");
+    const text = $id("csFullText");
+    const walletStep = $id("csWalletStep");
+    if (!avail.anyFull) {
+      if (notice) notice.hidden = true;
+      if (walletStep) walletStep.hidden = false;
+      return;
+    }
+    const msg = beliefSpotFullHtml(project, avail);
+    if (badge) badge.textContent = msg.badge;
+    if (text) text.innerHTML = msg.html;
+    if (notice) notice.hidden = false;
+    // Both/all offered categories full: hide the wallet form so the user can't waste time.
+    if (walletStep) walletStep.hidden = !!avail.allFull;
+  }
+  async function refreshSpotAvailability(project) {
+    if (!project) return;
+    // Immediate check from any cached stats, then live refresh from backend.
+    try {
+      if (_statsCache) applySpotAvailability(project, beliefSpotAvailability(project, _statsCache));
+    } catch (e) {}
+    try {
+      const stats = await getStats(true);
+      applySpotAvailability(project, beliefSpotAvailability(project, stats));
+    } catch (e) {}
   }
   function close() {
     M.classList.remove("on");
@@ -12447,6 +12514,10 @@ async function beliefEvaluateClaim(project, wallet) {
   }
   async function verify() {
     if (cs.busy) return;
+    if (cs.mode === "claim" && cs.avail && cs.avail.allFull) {
+      applySpotAvailability(cs.project, cs.avail);
+      return;
+    }
     const inp = $id("csWalletInput");
     const wallet = (inp ? inp.value : "").trim();
     if (!EVM.test(wallet) && !isSolanaAddr(wallet)) {
@@ -12526,6 +12597,8 @@ async function beliefEvaluateClaim(project, wallet) {
   if (spotsOpen) spotsOpen.addEventListener("click", () => { close(); navigateTo("myclaims"); });
   const closeBtn = $id("csClose");
   if (closeBtn) closeBtn.addEventListener("click", close);
+  const fullClose = $id("csFullClose");
+  if (fullClose) fullClose.addEventListener("click", close);
   M.addEventListener("click", (e) => { if (e.target === M) close(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && M.classList.contains("on")) close(); });
   window.__openClaimSpotModal = open;
@@ -12570,6 +12643,7 @@ async function beliefEvaluateClaim(project, wallet) {
         const t = $id("csTitle");
         if (t) t.textContent = "Claim your spot · " + next.name;
       }
+      if (cs.mode === "claim" && cs.project) refreshSpotAvailability(cs.project);
     }).catch(function () {});
   }
 })();
