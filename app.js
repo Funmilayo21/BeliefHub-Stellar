@@ -1086,6 +1086,7 @@ async function adminApi(params) {
     try { sessionStorage.removeItem(K_UNLOCK); } catch (e) {}
     throw new Error("Session expired — please unlock the admin again.");
   }
+  if (r && r.ok) { try { if (window.beliefClearPublicCache) window.beliefClearPublicCache(); } catch (e) {} }
   return r;
 }
 
@@ -1174,6 +1175,118 @@ async function jsonp(params, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 
+/* ==========================================================
+   Shared public read cache + request de-duplication
+   Apps Script takes ~1-3s per call and has tight concurrency limits.
+   The ticker, home page and route views all ask for the same public data:
+   share one in-flight request, keep short-lived memory + localStorage copies
+   so pages paint instantly, and revalidate quietly in the background.
+   ========================================================== */
+const PUBLIC_READ_DEFS = {
+  getSettings:         { ttl: 30000, ls: "belief_cache_settings_v2",      timeout: 15000 },
+  listAnnouncements:   { ttl: 30000, ls: "belief_cache_announcements_v2", timeout: 15000 },
+  listPublicCampaigns: { ttl: 45000, ls: "belief_cache_campaigns_v2",    timeout: 15000 },
+  publicPointsStats:   { ttl: 60000, ls: "belief_public_points_v1",      timeout: 8000 },
+  stats:               { ttl: 15000, ls: "belief_cache_stats_v2",        timeout: 15000 }
+};
+const _publicReadMem = new Map();
+function _publicReadKey(action, params) {
+  return action + ":" + String((params && params.visitorId) || "");
+}
+function beliefReadStored(action) {
+  const def = PUBLIC_READ_DEFS[action];
+  if (!def || !def.ls) return null;
+  try {
+    const raw = localStorage.getItem(def.ls);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== "object") return null;
+    if (o.value && typeof o.value === "object") return o.value;
+    return o;
+  } catch (e) { return null; }
+}
+function beliefWriteStored(action, value) {
+  const def = PUBLIC_READ_DEFS[action];
+  if (!def || !def.ls) return;
+  try { localStorage.setItem(def.ls, JSON.stringify({ at: Date.now(), value: value })); } catch (e) {}
+}
+function beliefClearPublicCache(action) {
+  if (action) {
+    const def = PUBLIC_READ_DEFS[action];
+    if (def && def.ls) { try { localStorage.removeItem(def.ls); } catch (e) {} }
+    Array.from(_publicReadMem.keys()).forEach((k) => { if (k.indexOf(action + ":") === 0) _publicReadMem.delete(k); });
+    return;
+  }
+  _publicReadMem.clear();
+  Object.keys(PUBLIC_READ_DEFS).forEach((a) => {
+    const d = PUBLIC_READ_DEFS[a];
+    if (d.ls) { try { localStorage.removeItem(d.ls); } catch (e) {} }
+  });
+}
+function beliefPublicRead(action, params, opts) {
+  opts = opts || {};
+  const def = PUBLIC_READ_DEFS[action] || { ttl: 0, timeout: 15000 };
+  const key = _publicReadKey(action, params);
+  const now = Date.now();
+  const entry = _publicReadMem.get(key);
+  if (entry && entry.promise) return entry.promise;
+  const ttl = opts.ttlMs != null ? opts.ttlMs : def.ttl;
+  if (!opts.force && entry && entry.value && (now - entry.at) < ttl) {
+    return Promise.resolve(entry.value);
+  }
+  const req = Object.assign({}, params || {}, { action: action });
+  const attempt = (n) => jsonp(req, opts.timeoutMs || def.timeout).then((r) => {
+    if (r && r.ok) return r;
+    throw new Error((r && r.error) || "Request failed");
+  }).catch((err) => {
+    if (/no-endpoint/.test(String((err && err.message) || ""))) throw err;
+    if (n < 1) return new Promise((res) => setTimeout(res, 650)).then(() => attempt(n + 1));
+    throw err;
+  });
+  const p = attempt(0).then((r) => {
+    const prev = _publicReadMem.get(key);
+    if (prev && prev.promise === p) _publicReadMem.set(key, { at: Date.now(), value: r, promise: null });
+    beliefWriteStored(action, r);
+    return r;
+  }).catch((err) => {
+    const prev = _publicReadMem.get(key);
+    if (prev && prev.promise === p) {
+      if (prev.value) _publicReadMem.set(key, { at: prev.at || 0, value: prev.value, promise: null });
+      else _publicReadMem.delete(key);
+    }
+    throw err;
+  });
+  _publicReadMem.set(key, { at: entry ? entry.at : 0, value: entry ? entry.value : null, promise: p });
+  return p;
+}
+function beliefCachePublicValue(action, value, params) {
+  // Update a cached public read after a successful mutation (e.g. reaction/reply).
+  const key = _publicReadKey(action, params);
+  _publicReadMem.set(key, { at: Date.now(), value: value, promise: null });
+  beliefWriteStored(action, value);
+}
+function beliefVisitorId() {
+  const K = "belief_visitor_id";
+  let v = "";
+  try { v = localStorage.getItem(K) || ""; } catch (e) {}
+  if (!v || v.length < 8) {
+    try { const m = document.cookie.match(/(?:^|; )belief_visitor_id=([^;]+)/); if (m) v = decodeURIComponent(m[1]); } catch (e) {}
+  }
+  if (!v || v.length < 8) {
+    v = "v-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem(K, v); } catch (e) {}
+    try { document.cookie = K + "=" + encodeURIComponent(v) + "; path=/; max-age=" + (400 * 24 * 3600) + "; SameSite=Lax"; } catch (e) {}
+  }
+  return v;
+}
+try {
+  window.beliefPublicRead = beliefPublicRead;
+  window.beliefReadStored = beliefReadStored;
+  window.beliefClearPublicCache = beliefClearPublicCache;
+  window.beliefCachePublicValue = beliefCachePublicValue;
+  window.beliefVisitorId = beliefVisitorId;
+} catch (e) {}
+
 async function postToBackend(payload) {
   if (!CONFIG.endpoint) return { ok: true };
   return backendAction(payload);
@@ -1220,6 +1333,7 @@ const _BACKEND_READ_TTL = {
 function clearBackendReadCache() {
   _backendReadCache.clear();
   try { if (window.beliefClearReadCache) window.beliefClearReadCache(); } catch (e) {}
+  try { if (window.beliefClearPublicCache) window.beliefClearPublicCache(); } catch (e) {}
 }
 async function backendAction(params, timeoutMs) {
   if (!CONFIG.endpoint) return { ok: true };
@@ -1930,15 +2044,15 @@ function normalizeSettings(s) {
   return out;
 }
 
-let currentSettings = defaultSettings();
+let currentSettings = normalizeSettings(readLocal(K_SETTINGS, null));
 let _settingsCacheAt = 0;
-const SETTINGS_TTL = 4000;
+const SETTINGS_TTL = 30000;
 
 async function loadSettings(force) {
   if (!force && _settingsCacheAt && (Date.now() - _settingsCacheAt) < SETTINGS_TTL) return currentSettings;
   if (CONFIG.endpoint) {
     try {
-      const r = await jsonp({ action: "getSettings" });
+      const r = await beliefPublicRead("getSettings", {}, { force: !!force, ttlMs: SETTINGS_TTL });
       if (r && r.ok && r.settings) {
         currentSettings = normalizeSettings(r.settings);
         writeLocal(K_SETTINGS, currentSettings);
@@ -1958,10 +2072,10 @@ function localClaims() {
 
 let _statsCache = null, _statsCacheAt = 0;
 async function getStats(force) {
-  if (!force && _statsCache && (Date.now() - _statsCacheAt) < 4000) return _statsCache;
+  if (!force && _statsCache && (Date.now() - _statsCacheAt) < 15000) return _statsCache;
   if (CONFIG.endpoint) {
     try {
-      const r = await jsonp({ action: "stats" });
+      const r = await beliefPublicRead("stats", {}, { force: !!force, ttlMs: 15000 });
       if (r && r.ok) {
         const bt = r.byTier || {};
         _statsCache = { fcfs: Number(bt.fcfs) || 0, gtd: Number(bt.gtd) || 0, byProject: r.byProject || {} };
@@ -4466,7 +4580,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   // Soft refresh: pick up backend settings/count changes without resetting the wallet/tasks.
   window.__claimSoftRefresh = async function () {
     if (currentRoute !== "claim") return;
-    settings = await loadSettings(true);
+    settings = await loadSettings();
     const next = normalizeProjects(settings.projects);
     const listChanged = JSON.stringify(next.map((p) => [p.id, p.name, p.description, p.status, p.gtdCap, p.fcfsCap, p.spotCap, p.gtdThreshold, p.fcfsThreshold, p.spotThreshold, p.gtdPoints, p.fcfsPoints, p.spotPoints, p.spotMode, p.endAt, p.logo, p.xUrl, p.rtUrl, p.burnEnabled, p.burnPct, p.tasks])) !== JSON.stringify(projects.map((p) => [p.id, p.name, p.description, p.status, p.gtdCap, p.fcfsCap, p.spotCap, p.gtdThreshold, p.fcfsThreshold, p.spotThreshold, p.gtdPoints, p.fcfsPoints, p.spotPoints, p.spotMode, p.endAt, p.logo, p.xUrl, p.rtUrl, p.burnEnabled, p.burnPct, p.tasks]));
     projects = next;
@@ -4490,7 +4604,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (window.__claimSoftRefresh) window.__claimSoftRefresh().catch(() => {});
       else renderProjects();
     }
-  }, 12000);
+  }, 20000);
 
   window.__claimOnShow = async function () {
     settings = await loadSettings();
@@ -4867,26 +4981,28 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     // Public view: show numbers for everyone even without a connected wallet.
     let pub = null;
     try {
-      if (CONFIG.endpoint) {
-        const r = await jsonp({ action: "publicPointsStats" }, 4000);
-        if (r && r.ok) pub = r;
-      }
-    } catch (e) { pub = null; }
-    try {
-      const cached = JSON.parse(localStorage.getItem("belief_public_points_v1") || "null");
-      if (!pub && cached) pub = cached;
+      const cached = beliefReadStored("publicPointsStats");
+      if (cached && typeof cached === "object") pub = cached;
     } catch (e) {}
-    const avail = pub ? Math.max(0, Math.floor(Number(pub.availablePoints != null ? pub.availablePoints : (pub.available != null ? pub.available : pub.claimPoints)) || 0)) : 0;
-    const used = pub ? Math.max(0, Math.floor(Number(pub.usedPoints != null ? pub.usedPoints : (pub.used != null ? pub.used : pub.spentPoints)) || 0)) : 0;
-    availEl.textContent = fmtPoints(avail);
-    usedEl.textContent = fmtPoints(used);
-    if (note) note.textContent = pub ? "Network totals across all wallets. Connect a wallet to see your personal claim points." : "Claim points available: 0 · Used points: 0. Connect a wallet to see your personal balance.";
-    if (pub) { try { localStorage.setItem("belief_public_points_v1", JSON.stringify({ availablePoints: avail, usedPoints: used, at: Date.now() })); } catch (e) {} }
+    const paintPub = function () {
+      const avail = pub ? Math.max(0, Math.floor(Number(pub.availablePoints != null ? pub.availablePoints : (pub.available != null ? pub.available : pub.claimPoints)) || 0)) : 0;
+      const used = pub ? Math.max(0, Math.floor(Number(pub.usedPoints != null ? pub.usedPoints : (pub.used != null ? pub.used : pub.spentPoints)) || 0)) : 0;
+      availEl.textContent = fmtPoints(avail);
+      usedEl.textContent = fmtPoints(used);
+      if (note) note.textContent = pub ? "Network totals across all wallets. Connect a wallet to see your personal claim points." : "Claim points available: 0 · Used points: 0. Connect a wallet to see your personal balance.";
+    };
+    if (pub) paintPub();
+    try {
+      if (CONFIG.endpoint) {
+        const r = await beliefPublicRead("publicPointsStats", {});
+        if (r && r.ok) { pub = r; paintPub(); }
+      }
+    } catch (e) { if (!pub) paintPub(); }
   }
 
   async function refresh() {
     paintWallet();
-    refreshPublicPoints();
+    if (account || currentRoute === "stake") refreshPublicPoints();
     const live = hasStaking();
     $("#stSoonBox").hidden = live;
     $("#stLiveBox").hidden = !live;
@@ -12005,11 +12121,16 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     if (!slug || !camp) return;
     try { localStorage.setItem("belief_camp_one_" + String(slug).toLowerCase(), JSON.stringify({ at: Date.now(), c: camp })); } catch (e) {}
   }
-  async function loadPublicCampaigns(containerId, emptyHtml) {
+  function campStoredList() {
+    const stored = beliefReadStored("listPublicCampaigns");
+    if (stored && stored.ok && Array.isArray(stored.campaigns)) return stored.campaigns;
+    return null;
+  }
+  async function loadPublicCampaigns(containerId, emptyHtml, opts) {
     const wrap = document.getElementById(containerId);
     if (!wrap) return;
     // Show the tabs and the last known list immediately (no waiting on the network).
-    const cached = campPublicCacheRead();
+    const cached = campPublicCacheRead() || campStoredList();
     if (cached) {
       _campAll = campPublicFilter(cached);
       paintCampaignTabs();
@@ -12019,7 +12140,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (!wrap.querySelector(".camp-card")) wrap.innerHTML = '<span class="token-empty">Loading campaigns…</span>';
     }
     let r;
-    try { r = await jsonp({ action: "listPublicCampaigns" }); }
+    try { r = await beliefPublicRead("listPublicCampaigns", {}, { force: !!(opts && opts.force) }); }
     catch (e) {
       if (!cached) wrap.innerHTML = '<span class="token-empty">Couldn’t reach the campaign server. Check your connection and try again.</span>';
       return;
@@ -12049,25 +12170,34 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     wrap.dataset.sig = html;
     wrap.innerHTML = html;
   }
-  async function loadHomeCampaigns() {
+  function homeCampPaintFrom(list) {
+    _homeCampsAll = (list || []).filter((c) => { const st = String(c.status || "").toLowerCase(); return st === "live" || st === "soon" || st === "ended"; });
+    paintHomeCampaigns();
+  }
+  async function loadHomeCampaigns(opts) {
     const wrap = document.getElementById("homeCampaigns");
     if (!wrap) return;
+    if (!_homeCampsAll.length) {
+      const cached = campPublicCacheRead() || campStoredList();
+      if (cached) homeCampPaintFrom(cached);
+    } else paintHomeCampaigns();
     try {
-      const r = await jsonp({ action: "listPublicCampaigns" });
-      if (!r || !r.ok) { wrap.innerHTML = '<span class="token-empty">No live campaigns right now.</span>'; return; }
-      _homeCampsAll = (r.campaigns || []).filter((c) => { const st = String(c.status || "").toLowerCase(); return st === "live" || st === "soon" || st === "ended"; });
-      paintHomeCampaigns();
-    } catch (e) { wrap.innerHTML = '<span class="token-empty">No live campaigns right now.</span>'; }
+      const r = await beliefPublicRead("listPublicCampaigns", {}, { force: !!(opts && opts.force) });
+      if (!r || !r.ok) { if (!_homeCampsAll.length) wrap.innerHTML = '<span class="token-empty">No live campaigns right now.</span>'; return; }
+      homeCampPaintFrom(r.campaigns || []);
+      campPublicCacheWrite(r.campaigns || []);
+    } catch (e) { if (!_homeCampsAll.length) wrap.innerHTML = '<span class="token-empty">No live campaigns right now.</span>'; }
   }
   // Re-check the homepage list every 15s and when the tab is shown, so a campaign
   // drops off as soon as its end time passes while the page is open.
   setInterval(() => { if (currentRoute === "home" && _homeCampsAll.length) paintHomeCampaigns(); }, 15000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && currentRoute === "home" && _homeCampsAll.length) paintHomeCampaigns(); });
-  window.__homeCampaignsRefresh = loadHomeCampaigns;
+  window.__homeCampaignsRefresh = function () { return loadHomeCampaigns(); };
   window.__campaignsOnShow = function () {
-    loadPublicCampaigns("campaignsList");
+    return loadPublicCampaigns("campaignsList");
   };
-  loadHomeCampaigns();
+  // Only fetch campaigns at boot when the home page is actually showing.
+  if (currentRoute === "home") loadHomeCampaigns();
 
   /* ---------------- wiring ---------------- */
   const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", fn); };
@@ -13036,6 +13166,20 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
   if (t) setTimeout(() => t.scrollIntoView(), 60);
 }
 
+/* Warm the public read caches after first paint so opening Announcements or
+   Campaigns is instant (shared cache — never duplicates the active page's call). */
+(function prefetchPublic() {
+  function run() {
+    try {
+      if (!CONFIG.endpoint) return;
+      if (currentRoute !== "announcements") beliefPublicRead("listAnnouncements", { visitorId: beliefVisitorId() }).catch(function () {});
+      if (currentRoute !== "campaigns" && currentRoute !== "home") beliefPublicRead("listPublicCampaigns", {}).catch(function () {});
+    } catch (e) {}
+  }
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 2500 });
+  else setTimeout(run, 1500);
+})();
+
 
 /* ==========================================================
    Live Activity ticker — real live projects + real claims
@@ -13164,9 +13308,9 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
     try { localStorage.setItem(TICKER_ANN_KEY, JSON.stringify(annItems)); } catch (e) {}
     render();
   }
-  function loadAnnouncementsForTicker() {
+  function loadAnnouncementsForTicker(force) {
     if (!CONFIG.endpoint) return Promise.resolve();
-    return jsonp({ action: "listAnnouncements" }).then((r) => {
+    return beliefPublicRead("listAnnouncements", { visitorId: beliefVisitorId() }, { force: !!force }).then((r) => {
       if (r && r.ok && Array.isArray(r.announcements)) applyAnnouncements(r.announcements);
     }).catch(() => {});
   }
@@ -13174,22 +13318,29 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
   // Show the last known announcements instantly (then refresh from the backend).
   try {
     const cached = JSON.parse(localStorage.getItem(TICKER_ANN_KEY) || "[]");
-    if (Array.isArray(cached)) annItems = cached;
+    if (Array.isArray(cached) && cached.length) annItems = cached;
+    else {
+      const stored = beliefReadStored("listAnnouncements");
+      if (stored && stored.ok && Array.isArray(stored.announcements)) annItems = stored.announcements.slice(0, 3).map((a) => ({ id: a.id, title: a.title, publishedAt: a.publishedAt }));
+    }
   } catch (e) {}
   render();
-  loadAnnouncementsForTicker();
+  // Let the page's own critical requests start first; this shares their in-flight request.
+  setTimeout(function () { loadAnnouncementsForTicker(); }, 250);
   if (typeof loadSettings === "function") {
     Promise.resolve().then(() => loadSettings()).then(render).catch(() => {});
   }
   window.addEventListener("focus", render);
   window.addEventListener("storage", render);
   window.__tickerRefresh = render;
+  window.__tickerAnnRefresh = loadAnnouncementsForTicker;
+  // Refresh slowly through the shared cache (no more 12s request storms).
   setInterval(function () {
     if (document.hidden) return;
-    if (typeof loadSettings === "function") Promise.resolve().then(function () { return loadSettings(true); }).then(render).catch(function () {});
+    if (typeof loadSettings === "function") Promise.resolve().then(function () { return loadSettings(); }).then(render).catch(function () {});
+    loadAnnouncementsForTicker();
     render();
-  }, 12000);
-  setInterval(function () { if (!document.hidden) loadAnnouncementsForTicker(); }, 12000);
+  }, 30000);
 })();
 
 
@@ -13462,26 +13613,9 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
 (function () {
   var EMOJIS = ["\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDC4D", "\uD83D\uDE80", "\uD83D\uDE0D", "\uD83D\uDE02"];
   var annList = [];
-  var VISITOR_KEY = "belief_visitor_id";
-  var memVisitor = "";
-  function readCookie(name) {
-    try {
-      var m = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]+)"));
-      return m ? decodeURIComponent(m[1]) : "";
-    } catch (e) { return ""; }
-  }
-  function visitorId() {
-    var v = "";
-    try { v = localStorage.getItem(VISITOR_KEY) || ""; } catch (e) {}
-    if (!v || v.length < 8) v = readCookie(VISITOR_KEY);
-    if (!v || v.length < 8) v = memVisitor;
-    if (!v || v.length < 8) {
-      v = "v-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
-      try { localStorage.setItem(VISITOR_KEY, v); } catch (e) {}
-      try { document.cookie = VISITOR_KEY + "=" + encodeURIComponent(v) + "; path=/; max-age=" + (400 * 24 * 3600) + "; SameSite=Lax"; } catch (e) {}
-    }
-    memVisitor = v;
-    return v;
+  function visitorId() { return beliefVisitorId(); }
+  function saveAnnCache() {
+    try { beliefCachePublicValue("listAnnouncements", { ok: true, announcements: annList }, { visitorId: visitorId() }); } catch (e) {}
   }
   function fmtDate(v) {
     if (!v) return "";
@@ -13549,25 +13683,43 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
     }
   }
   var _annSig = "";
-  async function loadAnnouncements() {
+  async function loadAnnouncements(opts) {
+    opts = opts || {};
     var box = document.getElementById("annList");
+    // Paint the last known announcements immediately (even before the network answers).
+    if (!annList.length) {
+      var cached = beliefReadStored("listAnnouncements");
+      if (cached && cached.ok && Array.isArray(cached.announcements)) {
+        annList = cached.announcements;
+        _annSig = JSON.stringify(annList);
+      }
+    }
     if (box && !annList.length) box.innerHTML = '<div class="token-empty">Loading announcements…</div>';
+    if (annList.length) {
+      if (box) renderAnnouncements(hashAnnId());
+      try { if (document.getElementById("homeAnnList")) renderHomeNews(); } catch (e0) {}
+    }
     annMsg("");
     try {
-      var r = await jsonp({ action: "listAnnouncements", visitorId: visitorId() });
+      var r = await beliefPublicRead("listAnnouncements", { visitorId: visitorId() }, { force: !!opts.force });
       if (!r || !r.ok) throw new Error((r && r.error) || "Couldn’t load announcements.");
       var next = r.announcements || [];
       var sig = JSON.stringify(next);
-      if (sig === _annSig) return;
+      if (sig === _annSig) {
+        if (box && annList.length) renderAnnouncements(hashAnnId());
+        try { if (document.getElementById("homeAnnList")) renderHomeNews(); } catch (e1) {}
+        return;
+      }
       // Don't wipe a reply/comment the visitor is currently typing.
       var active = document.activeElement;
       if (annList.length && active && box && box.contains(active) && /INPUT|TEXTAREA/.test(active.tagName || "")) return;
       _annSig = sig;
       annList = next;
       renderAnnouncements(hashAnnId());
+      try { if (document.getElementById("homeAnnList")) renderHomeNews(); } catch (e2) {}
     } catch (e) {
       if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements. Pull to refresh or try again.</div>';
-      annMsg((e && e.message) || "Couldn’t load announcements.");
+      if (!annList.length) annMsg((e && e.message) || "Couldn’t load announcements.");
     }
   }
   var reactBusy = {};
@@ -13597,6 +13749,7 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
       if (!r || !r.ok) throw new Error((r && r.error) || "Couldn’t save your reaction.");
       var cur = ann;
       for (var j = 0; j < annList.length; j++) if (String(annList[j].id) === String(id)) { cur = annList[j]; cur.reactions = r.announcement.reactions; cur.myReaction = r.announcement.myReaction; cur.totalReactions = r.announcement.totalReactions; break; }
+      saveAnnCache();
       document.querySelectorAll('[data-ann-reacts="' + String(id).replace(/"/g, '') + '"]').forEach(function (w2) { w2.outerHTML = reactRow(cur); });
     } catch (err) {
       // Roll back the optimistic change.
@@ -13625,6 +13778,7 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
       var r = await jsonp({ action: "replyAnnouncement", announcementId: rid, text: text, name: (nameEl ? nameEl.value : "").trim(), visitorId: visitorId() });
       if (!r || !r.ok) throw new Error((r && r.error) || "Couldn’t post your reply.");
       for (var i = 0; i < annList.length; i++) if (String(annList[i].id) === String(rid)) { annList[i] = r.announcement; break; }
+      saveAnnCache();
       annMsg("");
       try { if (document.getElementById("homeAnnList")) renderHomeNews(); } catch (eR) {}
       renderAnnouncements("");
@@ -13665,6 +13819,7 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
         var r = await jsonp({ action: "editAnnouncementReply", replyId: replyId, text: val, visitorId: visitorId() });
         if (!r || !r.ok) throw new Error((r && r.error) || "Couldn’t update your reply.");
         for (var i = 0; i < annList.length; i++) if (String(annList[i].id) === String(annId)) { annList[i] = r.announcement; break; }
+        saveAnnCache();
         annMsg("");
         renderAnnouncements("");
         try { if (document.getElementById("homeAnnList")) renderHomeNews(); } catch (eH) {}
@@ -13696,11 +13851,19 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
       '</article>';
     }).join("");
   }
-  function loadHomeNews() {
+  function loadHomeNews(force) {
     var box = document.getElementById("homeAnnList");
-    if (!box) return;
-    if (annList.length) { renderHomeNews(); }
-    jsonp({ action: "listAnnouncements", visitorId: visitorId() }).then(function (r) {
+    if (!box) return Promise.resolve();
+    if (!annList.length) {
+      var cached = beliefReadStored("listAnnouncements");
+      if (cached && cached.ok && Array.isArray(cached.announcements)) {
+        annList = cached.announcements;
+        _annSig = JSON.stringify(annList);
+      }
+    }
+    if (annList.length) renderHomeNews();
+    else box.innerHTML = '<div class="token-empty">Loading announcements…</div>';
+    return beliefPublicRead("listAnnouncements", { visitorId: visitorId() }, { force: !!force }).then(function (r) {
       if (r && r.ok) {
         var next = r.announcements || [];
         var sig = JSON.stringify(next);
@@ -13713,7 +13876,9 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
         }
         renderHomeNews();
       } else if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>';
-    }).catch(function () { if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>'; });
+    }).catch(function () {
+      if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>';
+    });
   }
   window.__homeNewsLoad = loadHomeNews;
   window.__announcementsOnShow = loadAnnouncements;
@@ -14534,7 +14699,7 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
     ticks++;
     try {
       if (typeof loadSettings === "function") {
-        try { await loadSettings(true); } catch (e) {}
+        try { await loadSettings(); } catch (e) {}
       }
       if (typeof window.__tickerRefresh === "function") { try { window.__tickerRefresh(); } catch (e) {} }
       if (currentRoute === "home") {
