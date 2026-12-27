@@ -10,7 +10,7 @@
 (function beliefFlip3D() {
   var THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
   var THREE = null, loading = null;
-  var S = { game: null, mode: "points", sound: true, vib: true, busy: false, pickedCard: 1, result: null, assets: {}, renderer: null, scene: null, camera: null, content: null, raf: 0 };
+  var S = { game: null, mode: "points", sound: true, vib: true, busy: false, pickedCard: 1, pickedBox: null, result: null, assets: {}, renderer: null, scene: null, camera: null, content: null, raf: 0 };
 
   /* ---------------- sound ---------------- */
   var actx = null;
@@ -234,7 +234,101 @@
     + '  .f3d-side button{padding:7px 12px;font-size:11.5px}'
     + '}';
 
-  function injectCSS() { if (document.getElementById("f3dStyle")) return; var st = document.createElement("style"); st.id = "f3dStyle"; st.textContent = CSS; document.head.appendChild(st); }
+  var CSS2 = ''
+    + '#f3d{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-em:#2F5CFF;--f-em2:#5B9BFF;--f-bg:#050817;--f-panel:#0A1230;--f-line:rgba(100,140,255,.38);--f-txt:#EAF1FF;--f-mut:#8FA3C8}'
+    + '.f3d-panel{background:radial-gradient(760px 340px at 50% 0%,#1B1B5A 0%,#0A1230 56%,#050817 100%);border:1px solid rgba(100,140,255,.38);box-shadow:0 24px 60px -28px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.07)}'
+    + '.f3d-panel::before{background:linear-gradient(180deg,rgba(91,155,255,.25),transparent 32%)}'
+    + '.f3d-brand i{background:radial-gradient(circle at 35% 30%,#5B9BFF,#1B2A8A);border-color:#8FB8FF;color:#fff}'
+    + '.f3d-brand em{color:#5B9BFF}'
+    + '.f3d-title h3 em{color:#5B9BFF}'
+    + '.f3d-card{background:linear-gradient(135deg,rgba(70,90,255,.18),rgba(10,16,40,.96));border:1px solid rgba(110,150,255,.4);box-shadow:0 10px 30px -20px rgba(50,90,255,.8)}'
+    + '.f3d-card:hover{border-color:#5B9BFF;box-shadow:0 16px 36px -18px rgba(80,130,255,.8)}'
+    + '.f3d-card .f3d-tag{color:#BFD6FF;background:rgba(80,130,255,.18);border-color:rgba(120,160,255,.45)}'
+    + '.f3d-card .f3d-play{background:linear-gradient(180deg,#5B9BFF,#2F5CFF);color:#fff}'
+    + '.f3d-ico{background:radial-gradient(90px 70px at 50% 45%,#232a7a 0%,#070b20 80%)}'
+    + '.f3d-game.on{background:radial-gradient(1000px 520px at 50% 0%,#1B1B5A 0%,#0A1230 55%,#040714 100%)}'
+    + '.f3d-stage{background:radial-gradient(460px 280px at 50% 40%,#1B2A6B 0%,#0A1230 65%,#040714 100%);border:1px solid rgba(100,140,255,.38);box-shadow:inset 0 0 70px rgba(0,0,0,.55),0 20px 60px -30px rgba(40,80,255,.5)}'
+    + '.f3d-bar{color:#EAF1FF}'
+    + '.f3d-back{background:rgba(80,130,255,.14);border-color:rgba(120,160,255,.4)}'
+    + '.f3d-bal{background:rgba(80,130,255,.18);border-color:rgba(120,160,255,.55);color:#DCE8FF}'
+    + '.f3d-mbtn{border-color:rgba(120,160,255,.4);background:rgba(10,16,40,.6);color:#DCE8FF}'
+    + '.f3d-mbtn.on{background:linear-gradient(180deg,#3C6BFF,#1B3ACB);border-color:#8FB8FF;color:#fff;box-shadow:0 8px 20px -10px rgba(70,120,255,.85)}'
+    + '.f3d-side button{border-color:rgba(120,160,255,.45);background:rgba(10,16,40,.65);color:#DCE8FF}'
+    + '.f3d-side button.on{background:linear-gradient(180deg,#3C6BFF,#1B3ACB);border-color:#8FB8FF;color:#fff}'
+    + '.f3d-wager{color:#DCE8FF}'
+    + '.f3d-wager .step{border-color:rgba(120,160,255,.5);background:rgba(10,16,40,.7);color:#8FB8FF}'
+    + '.f3d-wager input{background:#0A1230;border-color:rgba(120,160,255,.45);color:#fff}'
+    + '.f3d-go{background:linear-gradient(180deg,#5B9BFF,#2F5CFF);color:#fff;box-shadow:0 12px 26px -12px rgba(60,120,255,.95)}'
+    + '.f3d-go.gold{background:linear-gradient(180deg,#FFE08A,#E8B230);color:#1A1203}'
+    + '.f3d-arcside{background:linear-gradient(180deg,rgba(16,24,70,.96),rgba(5,8,23,.96));border:1px solid rgba(100,140,255,.38)}'
+    + '.f3d-arcside h5::before{background:#5B9BFF;box-shadow:0 0 10px #5B9BFF}'
+    + '.f3d-odd{background:rgba(80,130,255,.08);border-color:rgba(120,160,255,.16)}'
+    + '.f3d-odd b{color:#FFE08A}'
+    + '.f3d-odd.nft{background:linear-gradient(90deg,rgba(245,197,66,.22),rgba(60,110,255,.22));border-color:rgba(245,197,66,.55)}'
+    + '.f3d-odd.lose{color:#C9D8CF}'
+    + '.f3d-arcside .f3d-arcnote{background:rgba(80,130,255,.12);border-color:rgba(120,160,255,.4);color:#CFE0FF}'
+    + '.f3d-pz{border-color:rgba(120,160,255,.4);background:rgba(10,16,40,.6);color:#DCE8FF}'
+    + '.f3d-pz.nft{background:linear-gradient(180deg,#3C6BFF,#1B3ACB);border-color:#8FB8FF;color:#fff}'
+    + '.f3d-wallet .fl-wallet{background:rgba(80,130,255,.08);border-color:rgba(120,160,255,.25)}'
+    + '.f3d-wallet #flConnectBtn{background:linear-gradient(180deg,#5B9BFF,#2F5CFF)!important;color:#fff!important}'
+    /* ---------- 5-column rolling prize reels ---------- */
+    + '.f3d-domreel{background:radial-gradient(520px 280px at 50% 25%,#1B2A6B 0%,#070b20 75%)}'
+    + '.f3d-reelbox{display:flex;align-items:center;justify-content:center;gap:8px;width:min(100%,620px);padding:10px;border-radius:20px;background:linear-gradient(180deg,#101A46,#070b20);border:2px solid rgba(120,160,255,.6);box-shadow:0 18px 44px -20px rgba(0,0,0,.9),0 0 24px rgba(70,120,255,.35),inset 0 0 28px rgba(0,0,0,.6)}'
+    + '.f3d-reelstrip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;flex:1 1 auto}'
+    + '.f3d-rcol{height:132px;border-radius:12px;background:linear-gradient(180deg,#1A2358,#0A1030);border:2px solid rgba(120,160,255,.45);overflow:hidden;position:relative;display:grid;place-items:center}'
+    + '.f3d-rcol.spin .f3d-rtile{animation:f3dRoll .14s linear infinite}'
+    + '@keyframes f3dRoll{0%{transform:translateY(-22px);opacity:.15}50%{transform:translateY(0);opacity:1}100%{transform:translateY(22px);opacity:.15}}'
+    + '.f3d-rtile{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-family:var(--display);font-weight:800;font-size:24px;color:#fff;text-align:center;line-height:1}'
+    + '.f3d-rtile small{font-family:var(--body);font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#BFD6FF}'
+    + '.f3d-rtile img{width:82%;height:82%;object-fit:cover;border-radius:9px;border:2px solid rgba(245,197,66,.8);box-shadow:0 6px 14px rgba(0,0,0,.45)}'
+    + '.f3d-rtile.pts{color:#FFE08A;background:radial-gradient(circle at 50% 35%,rgba(245,197,66,.25),rgba(10,16,40,.2))}'
+    + '.f3d-rtile.nft span{font-size:11px;letter-spacing:.08em;color:#FFE08A;text-transform:uppercase}'
+    + '.f3d-rtile.lose{color:#FF9B8A}'
+    + '.f3d-rcol.win{border-color:#F5C542;box-shadow:0 0 0 2px rgba(245,197,66,.6),0 0 26px rgba(245,197,66,.65)}'
+    + '.f3d-reel-lever{color:#8FB8FF}.f3d-reel-lever b{background:linear-gradient(180deg,#8FB8FF,#2F5CFF);box-shadow:0 0 10px rgba(80,130,255,.6)}'
+    + '@media(max-width:640px){.f3d-rcol{height:96px}.f3d-rtile{font-size:18px}.f3d-reelbox{padding:7px;gap:5px}.f3d-reelstrip{gap:4px}.f3d-rtile small{font-size:8px}}'
+    /* ---------- Mystery Box chests ---------- */
+    + '.f3d-dombox{position:absolute;inset:0;display:none;z-index:5;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px;background:radial-gradient(520px 280px at 50% 30%,#1B2A6B 0%,#070b20 78%)}'
+    + '.f3d-dombox.on{display:flex}'
+    + '.f3d-chests{display:flex;gap:16px;align-items:flex-end;justify-content:center;perspective:900px;flex-wrap:nowrap}'
+    + '.f3d-chest{width:150px;height:142px;position:relative;cursor:pointer;transition:transform .25s cubic-bezier(.2,.8,.2,1),opacity .25s,filter .25s;transform-style:preserve-3d}'
+    + '.f3d-chest:hover{transform:translateY(-6px)}'
+    + '.f3d-chest.picked{transform:translateY(-10px) scale(1.05)}'
+    + '.f3d-chest.dim{opacity:.32;filter:grayscale(.6)}'
+    + '.f3d-chest-base{position:absolute;left:0;right:0;bottom:0;height:92px;border-radius:12px;background:linear-gradient(180deg,#7A4BD0,#3A1D78);border:3px solid #F5C542;box-shadow:0 14px 26px -12px rgba(0,0,0,.8),inset 0 0 18px rgba(0,0,0,.35)}'
+    + '.f3d-chest-base::before,.f3d-chest-base::after{content:"";position:absolute;top:0;bottom:0;width:12px;background:linear-gradient(180deg,#FFE08A,#B8862A);opacity:.95}'
+    + '.f3d-chest-base::before{left:22px}.f3d-chest-base::after{right:22px}'
+    + '.f3d-chest-lid{position:absolute;left:-4px;right:-4px;top:0;height:62px;border-radius:14px 14px 6px 6px;background:linear-gradient(180deg,#9A6BE8,#5A2EA8);border:3px solid #F5C542;transform-origin:center bottom;transition:transform .75s cubic-bezier(.2,1.15,.3,1);z-index:2;box-shadow:inset 0 6px 12px rgba(255,255,255,.18)}'
+    + '.f3d-chest-lid::after{content:"";position:absolute;left:50%;top:10px;bottom:8px;width:14px;transform:translateX(-50%);background:linear-gradient(180deg,#FFE08A,#B8862A);border-radius:4px}'
+    + '.f3d-chest.open .f3d-chest-lid{transform:rotateX(-118deg) translateY(-10px)}'
+    + '.f3d-chest-q{position:absolute;left:0;right:0;bottom:18px;text-align:center;font-family:var(--display);font-size:44px;font-weight:900;color:#FFE08A;text-shadow:0 0 18px rgba(245,197,66,.95);z-index:3}'
+    + '.f3d-chest-reward{position:absolute;inset:12px 10px 10px;display:none;align-items:center;justify-content:center;flex-direction:column;gap:4px;z-index:4;text-align:center}'
+    + '.f3d-chest.open .f3d-chest-q{display:none}'
+    + '.f3d-chest.open .f3d-chest-reward{display:flex}'
+    + '.f3d-chest-reward img{width:84px;height:84px;object-fit:cover;border-radius:10px;border:2px solid #F5C542;box-shadow:0 8px 18px rgba(0,0,0,.5)}'
+    + '.f3d-chest-reward b{font-family:var(--display);font-size:26px;color:#FFE08A;text-shadow:0 0 14px rgba(245,197,66,.8)}'
+    + '.f3d-chest-reward small{font-family:var(--body);font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#DCE8FF}'
+    + '.f3d-chest.shake{animation:f3dChestShake .2s linear infinite}'
+    + '@keyframes f3dChestShake{0%{transform:translateX(-3px) rotate(-1.5deg)}50%{transform:translateX(3px) rotate(1.5deg)}100%{transform:translateX(-3px) rotate(-1.5deg)}}'
+    + '.f3d-chest.open.win{filter:drop-shadow(0 0 22px rgba(245,197,66,.85))}'
+    + '.f3d-domhint{font-size:11.5px;color:#BFD6FF;text-align:center;min-height:16px}'
+    + '@media(max-width:640px){.f3d-chests{gap:8px}.f3d-chest{width:98px;height:112px}.f3d-chest-lid{height:48px}.f3d-chest-base{height:72px}.f3d-chest-q{font-size:30px;bottom:12px}.f3d-chest-reward img{width:58px;height:58px}.f3d-chest-reward b{font-size:19px}}'
+    /* ---------- Card Pick neon BELIEF cards ---------- */
+    + '.f3d-dcard{width:140px;height:196px}'
+    + '.f3d-dback{background:radial-gradient(circle at 50% 42%,#1A2A6B 0%,#0A1230 62%,#050817 100%);border:3px solid #5B9BFF;box-shadow:0 18px 34px -16px rgba(0,0,0,.8),inset 0 0 0 4px rgba(91,155,255,.28)}'
+    + '.f3d-dback::before{inset:10px;border-radius:9px;border:1px solid rgba(120,160,255,.5)}'
+    + '.f3d-dback b{width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#5B9BFF,#1B2A8A);border:3px solid #8FB8FF;color:#fff;font-size:34px}'
+    + '.f3d-dback em{position:absolute;bottom:16px;left:0;right:0;text-align:center;font-family:var(--mono);font-size:9px;letter-spacing:.18em;color:#8FB8FF;font-style:normal;font-weight:700}'
+    + '.f3d-dfront{background:linear-gradient(180deg,#1A2A6B,#0A1230);border:3px solid #F5C542;color:#FFF3C4}'
+    + '.f3d-dfront img{width:78%;height:68%;object-fit:cover;border-radius:10px;border:2px solid #F5C542}'
+    + '.f3d-dfront b{font-size:30px}'
+    + '.f3d-dfront.lose{background:linear-gradient(180deg,#2A1A2A,#120A16);border-color:#FF9B8A}'
+    + '.f3d-dcard.picked{filter:drop-shadow(0 0 14px rgba(91,155,255,.85))}'
+    + '@media(max-width:560px){.f3d-dcard{width:98px;height:142px}.f3d-dback b{width:46px;height:46px;font-size:25px}.f3d-dfront b{font-size:22px}}'
+    + '.f3d-res b{color:#FFE08A}.f3d-res span{color:#EAF1FF}'
+    + '.f3d-tool{background:rgba(80,130,255,.14);border-color:rgba(120,160,255,.4);color:#DCE8FF}'
+  ;
+  function injectCSS() { if (document.getElementById("f3dStyle")) return; var st = document.createElement("style"); st.id = "f3dStyle"; st.textContent = CSS + CSS2; document.head.appendChild(st); }
   function $(id) { return document.getElementById(id); }
 
   function paintBal() {
@@ -536,7 +630,7 @@
     document.querySelectorAll(".f3d-mbtn").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-mode") === mode); });
     var pts = $("f3dPtsWrap"), nft = $("f3dNftWrap"), go = $("f3dGo"), hint = $("f3dHint");
     var g = S.game;
-    var label = { coin: "Flip", reel: "Flip", box: "Open Box", cards: "Reveal Card" }[g] || "Play";
+    var label = { coin: "Toss Coin", reel: "Start Rolling", box: "Open Box", cards: "Reveal Card" }[g] || "Play";
     if (go) go.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>' + label;
     if (go) go.className = "f3d-go" + (g === "box" ? " gold" : "");
     if (pts) pts.style.display = mode === "points" ? "flex" : "none";
@@ -546,7 +640,7 @@
       if (g === "cards") hint.innerHTML = "Pick a Card<small>Reveal your reward!</small>";
       else hint.innerHTML = "";
     }
-    if (mode === "points") msg(g === "coin" ? "Choose Heads or Tails, set your wager and press Flip." : g === "reel" ? "Set your wager and press Flip — match your luck on the reels." : g === "box" ? "Set your wager and press Open Box." : "Pick a card, set your wager and press Reveal Card.");
+    if (mode === "points") msg(g === "coin" ? "Choose Heads or Tails, set your wager and press Toss Coin." : g === "reel" ? "Set your wager and press Start Rolling — match your luck on the reels." : g === "box" ? "Pick a chest, set your wager and press Open Box." : "Pick a card, set your wager and press Reveal Card.");
     else msg("Choose one of your BELIEF NFTs, then press " + label + " — the vault decides on-chain.");
   }
 
@@ -554,6 +648,28 @@
     document.querySelectorAll(".f3d-dcard").forEach(function (c) { c.classList.remove("flipped", "picked"); var f = c.querySelector(".f3d-dfront"); if (f) { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>?</b><span>pick</span>"; } });
     S.pickedCard = 1;
     var h = $("f3dCardHint"); if (h) h.textContent = "Tap a card to pick it";
+    document.querySelectorAll(".f3d-dcard").forEach(function (x, i) { x.classList.toggle("picked", i === 1); });
+  }
+  function resetDomBox() {
+    S.pickedBox = null;
+    document.querySelectorAll("#f3dDomBox .f3d-chest").forEach(function (c) {
+      c.classList.remove("picked", "open", "win", "dim", "shake");
+      var r = c.querySelector(".f3d-chest-reward"); if (r) r.innerHTML = "";
+      var b = c.querySelector(".f3d-chest-base"); if (b) b.style.display = "";
+    });
+    var h = $("f3dBoxHint"); if (h) h.textContent = "Pick a chest to open";
+  }
+  function wireDomBox() {
+    document.querySelectorAll("#f3dDomBox .f3d-chest").forEach(function (c) {
+      c.addEventListener("click", function () {
+        if (S.game !== "box" || S.busy) return;
+        S.pickedBox = parseInt(c.getAttribute("data-box"), 10) || 0;
+        document.querySelectorAll("#f3dDomBox .f3d-chest").forEach(function (x) { x.classList.toggle("picked", x === c); });
+        sfx.card(); vibrate(8);
+        var h = $("f3dBoxHint"); if (h) h.textContent = "Chest " + (S.pickedBox + 1) + " selected — press Open Box";
+        msg("Chest " + (S.pickedBox + 1) + " selected — press Open Box.", "ok");
+      });
+    });
   }
   /* ---------------- wallet sync (disconnect / switch account) ---------------- */
   function initWalletSync() {
@@ -654,6 +770,7 @@
     document.body.classList.add("f3d-open");
     try { document.getElementById("f3d").style.display = ""; } catch (e) {}
     var t = $("f3dGTitle"); if (t) t.innerHTML = GAME_ICON[g] + "<span>" + TITLES[g] + "</span>";
+    var cs = $("f3dCoinSide"); if (cs) cs.style.display = g === "coin" ? "flex" : "none";
     buildArcSide(); paintArcSide();
     setMode(S.mode);
     try { if (typeof window.__flipOnShow === "function") window.__flipOnShow(); } catch (e) {}
@@ -673,12 +790,11 @@
   function loadScene(g) {
     var stage = $("f3dStage"); if (!stage) return;
     hideResult();
-    var dom = $("f3dDomCards");
-    var dreel = $("f3dDomReel");
+    var dom = $("f3dDomCards"), dreel = $("f3dDomReel"), dbox = $("f3dDomBox");
     if (dom) dom.classList.toggle("on", g === "cards");
     if (dreel) dreel.classList.toggle("on", g === "reel");
+    if (dbox) dbox.classList.toggle("on", g === "box");
     if (g === "cards") {
-      // CSS 3D cards (no WebGL needed)
       var cvs = stage.querySelector("canvas"); if (cvs) cvs.style.display = "none";
       resetDomCards();
       return;
@@ -688,10 +804,15 @@
       resetDomReel();
       return;
     }
+    if (g === "box") {
+      var cvsB = stage.querySelector("canvas"); if (cvsB) cvsB.style.display = "none";
+      resetDomBox();
+      return;
+    }
     if (dom) dom.classList.remove("on");
     if (dreel) dreel.classList.remove("on");
+    if (dbox) dbox.classList.remove("on");
     var cvsOld = stage.querySelector("canvas"); if (cvsOld) cvsOld.style.display = "";
-    // wait for the fullscreen panel to finish laying out before sizing the renderer
     requestAnimationFrame(function () { requestAnimationFrame(function () { loadSceneNow(g); }); });
   }
   function loadSceneNow(g) {
@@ -703,7 +824,6 @@
       var fb = $("f3dFb"); if (fb) fb.classList.remove("on");
       S.result = null; var cam = S.camera;
       if (g === "coin") { cam.position.set(0, 0.75, 6.8); cam.lookAt(0, 0.05, 0); S.assets = buildCoin(); loop(function (t) { var a = S.assets.group; a.rotation.y = Math.sin(t * 0.8) * 0.26; a.rotation.x = Math.sin(t * 1.1) * 0.06; a.position.y = 0.1 + Math.sin(t * 1.6) * 0.05; }); }
-      if (g === "box") { cam.position.set(0, 1.3, 6.0); cam.lookAt(0, 0.1, 0); S.assets = buildBox(); loop(function (t) { S.assets.group.rotation.y = Math.sin(t * 0.7) * 0.22; }); }
       if (g === "cards") { cam.position.set(0, 0.5, 5.4); cam.lookAt(0, 0.05, 0); S.assets = buildCards(); loop(function (t) { S.assets.cards.forEach(function (c, i) { c.position.y = 0.1 + Math.sin(t * 1.4 + i * 0.8) * 0.04; }); }); }
       var cv = S.renderer.domElement;
       cv.style.cursor = g === "cards" ? "pointer" : "default";
@@ -722,6 +842,13 @@
   /* ---------------- result detection (existing handlers) ---------------- */
   var PROGRESS_RE = /confirm|waiting|approving|pending|sending|processing|checking|loading|…|\.\.\./i;
   function readPoints() {
+    var rEl = $("flResult");
+    var rt = rEl ? (rEl.textContent || "").trim() : "";
+    if (rt && rt !== (S.prevPtsResult || "") && !PROGRESS_RE.test(rt)) {
+      if (/won/i.test(rt)) return { outcome: "win", text: rt };
+      if (/lost/i.test(rt)) return { outcome: "lose", text: rt };
+      if (/didn.t go through/i.test(rt)) return { outcome: "error", text: rt };
+    }
     var m = $("flPointsMsg"); if (!m) return null;
     var t = (m.textContent || "").trim(); if (!t || t === (S.prevPtsMsg || "")) return null;
     if (PROGRESS_RE.test(t) && !/won|lost/i.test(t)) return null;
@@ -747,6 +874,8 @@
   function watch() {
     var pm = $("flPointsMsg");
     if (pm && !pm.__w) { pm.__w = 1; new MutationObserver(function () { if (!S.busy) return; var r = readPoints(); if (!r) return; if (r.outcome === "error") { busy(false); msg(r.text, "err"); } else S.result = r; }).observe(pm, { childList: true, characterData: true, subtree: true }); }
+    var pr = $("flResult");
+    if (pr && !pr.__w) { pr.__w = 1; new MutationObserver(function () { if (!S.busy) return; var r = readPoints(); if (!r) return; if (r.outcome === "error") { busy(false); msg(r.text, "err"); } else S.result = r; }).observe(pr, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class"] }); }
     var ne = $("flNftResult");
     if (ne && !ne.__w) { ne.__w = 1; new MutationObserver(function () { if (!S.busy) return; var r = readNft(); if (r) S.result = r; }).observe(ne, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class"] }); }
   }
@@ -776,6 +905,8 @@
     if (S.busy) return;
     if (!walletConnected()) { msg("Connect your wallet to play.", "err"); gateNote(true); return; }
     var g = S.game;
+    if (g === "box" && S.pickedBox == null) { msg("Pick one of the three chests first.", "err"); return; }
+    if (g === "cards" && S.pickedCard == null) S.pickedCard = 1;
     if (S.mode === "points") {
       var a = $("flAmount"), v = a ? parseInt(a.value, 10) : 0;
       if (!v || v < 1) { msg("Enter the points you want to wager.", "err"); return; }
@@ -788,8 +919,10 @@
       var _pm = $("flPointsMsg"); if (_pm) _pm.textContent = "";
       var _nm = $("flNftMsg"); if (_nm) _nm.textContent = "";
       var _nr = $("flNftResult"); if (_nr) { _nr.textContent = ""; _nr.className = "flip-result"; }
+      var _pr = $("flResult"); if (_pr) { _pr.textContent = "Flipping…"; _pr.className = "flip-result"; }
+      var _ps = $("flResultSub"); if (_ps) _ps.textContent = "";
     } catch (e) {}
-    S.prevNft = ""; S.prevNftMsg = ""; S.prevPtsMsg = "";
+    S.prevNft = ""; S.prevNftMsg = ""; S.prevPtsMsg = ""; S.prevPtsResult = "";
     msg(g === "coin" ? "Flipping the coin…" : g === "reel" ? "Spinning the reels…" : g === "box" ? "Opening the box…" : "Revealing your card…");
     var t0 = performance.now();
     sfx.spin(); vibrate(12);
@@ -866,81 +999,134 @@
       if (p < 1) requestAnimationFrame(frame);
     })();
   }
+  function paintBoxOutcome(out) {
+    var box = $("f3dDomBox"); if (!box) return;
+    var idx = S.pickedBox == null ? 0 : S.pickedBox;
+    var chest = box.querySelectorAll(".f3d-chest")[idx];
+    if (!chest) return;
+    var rew = chest.querySelector(".f3d-chest-reward");
+    var base = chest.querySelector(".f3d-chest-base");
+    if (base) base.style.display = "none";
+    var html;
+    if (out === "nft") html = "<img src='art-" + (1 + Math.floor(Math.random() * 8)) + ".jpeg' alt='Belief NFT'><small>Belief NFT from the vault</small>";
+    else if (out === "lose") html = "<b>LOSE</b><small>to treasury</small>";
+    else if (out === "win") html = "<b>WIN</b><small>points doubled</small>";
+    else html = "<b>+" + String(out).replace("+", "") + "</b><small>points</small>";
+    if (rew) rew.innerHTML = html;
+    chest.classList.add("open");
+    if (out !== "lose") chest.classList.add("win");
+    box.querySelectorAll(".f3d-chest").forEach(function (c) { if (c !== chest) c.classList.add("dim"); });
+    var h = $("f3dBoxHint"); if (h) h.textContent = out === "lose" ? "No luck — better next time." : "You won! Reward revealed.";
+    sfx.open(); vibrate(out === "lose" ? 30 : [18, 35, 25]);
+  }
   function animBox() {
-    var a = S.assets; if (!a || !a.group) return;
-    var t0 = performance.now(), shakeEnd = 1400, opened = false;
+    var box = $("f3dDomBox"); if (!box) return;
+    var idx = S.pickedBox == null ? 0 : S.pickedBox;
+    var chest = box.querySelectorAll(".f3d-chest")[idx];
+    if (!chest) return;
+    sfx.shake(); vibrate(12);
+    chest.classList.add("shake");
+    var h = $("f3dBoxHint"); if (h) h.textContent = "Opening chest " + (idx + 1) + "…";
+    var t0 = performance.now(), opened = false;
     (function frame() {
       var el = performance.now() - t0;
-      if (el < shakeEnd) {
-        var inten = 0.03 + (el / shakeEnd) * 0.16;
-        a.group.position.x = (Math.random() - 0.5) * inten; a.group.position.z = (Math.random() - 0.5) * inten;
-        a.group.rotation.z = (Math.random() - 0.5) * inten * 0.5;
-        if (Math.random() < 0.1) sfx.shake();
-        requestAnimationFrame(frame);
-      } else if (!opened) {
-        opened = true; a.group.position.x = 0; a.group.position.z = 0; a.group.rotation.z = 0;
-        sfx.open(); vibrate([18, 28, 36]);
-        var o0 = performance.now();
-        (function tick() {
-          var q = Math.min(1, (performance.now() - o0) / 650), e = 1 - Math.pow(1 - q, 3);
-          a.lid.rotation.x = -1.95 * e; a.glow.material.opacity = 0.95 * e; a.glow.scale.setScalar(0.2 + 4.6 * e);
-          a.light.intensity = 40 * e; a.reward.scale.setScalar(0.001 + e); a.reward.position.y = 0.1 + e * 1.15; a.reward.rotation.y += 0.06;
-          if (a.q) a.q.material.opacity = Math.max(0, 1 - q * 2);
-          if (q < 1) requestAnimationFrame(tick);
-        })();
+      if (el < 1400) { if (Math.random() < 0.08) sfx.shake(); requestAnimationFrame(frame); }
+      else if (!opened) {
+        opened = true;
+        chest.classList.remove("shake");
+        sfx.land();
+        var w = setInterval(function () {
+          if (!S.result) return;
+          clearInterval(w);
+          paintBoxOutcome(S.result.outcome);
+        }, 60);
       }
     })();
   }
+  var REEL_ART = ["art-1.jpeg","art-2.jpeg","art-3.jpeg","art-4.jpeg","art-5.jpeg","art-6.jpeg","art-7.jpeg","art-8.jpeg"];
+  var REEL_PTS = ["+3","+6","+9","+12","+15"];
+  function reelTileHtml(t) {
+    if (!t) return "<div class='f3d-rtile'>B</div>";
+    if (t.type === "nft") return "<div class='f3d-rtile nft'><img src='" + t.img + "' alt='Belief NFT'><span>NFT</span></div>";
+    if (t.type === "lose") return "<div class='f3d-rtile lose'>LOSE<small>treasury</small></div>";
+    if (t.type === "win") return "<div class='f3d-rtile pts'>WIN<small>doubled</small></div>";
+    return "<div class='f3d-rtile pts'>" + t.label + "<small>PTS</small></div>";
+  }
+  function randomReelTile() {
+    if (Math.random() < 0.5) return { type: "nft", img: REEL_ART[Math.floor(Math.random() * REEL_ART.length)] };
+    return { type: "pts", label: REEL_PTS[Math.floor(Math.random() * REEL_PTS.length)] };
+  }
   function resetDomReel() {
     var r = $("f3dDomReel"); if (!r) return;
-    r.querySelectorAll(".f3d-reel").forEach(function (x) { x.classList.remove("spinning"); });
-    var cells = r.querySelectorAll(".f3d-reel .ri");
-    cells.forEach(function (c, i) { c.className = "ri " + (i === 1 ? "pts" : "coin"); c.innerHTML = i === 1 ? "+9<small>pts</small>" : "<b>B</b>"; });
-    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Press Flip to spin the reels";
+    r.querySelectorAll(".f3d-rcol").forEach(function (c, i) {
+      c.classList.remove("spin", "win");
+      c.innerHTML = reelTileHtml(i % 2 === 0 ? { type: "nft", img: REEL_ART[i % REEL_ART.length] } : { type: "pts", label: REEL_PTS[i % REEL_PTS.length] });
+    });
+    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Press Start Rolling to spin the prize reels";
     r.querySelectorAll(".f3d-ochip").forEach(function (c) { c.classList.remove("on"); });
+  }
+  function finalReelTile(out) {
+    if (out === "nft") return { type: "nft", img: REEL_ART[Math.floor(Math.random() * REEL_ART.length)] };
+    if (out === "lose") return { type: "lose" };
+    if (out === "win") return { type: "win" };
+    return { type: "pts", label: "+" + String(out).replace("+", "") };
   }
   function paintReelOutcome(out) {
     var r = $("f3dDomReel"); if (!r) return;
-    var cells = r.querySelectorAll(".f3d-reel .ri");
-    var html;
-    if (out === "nft") html = "<img src='art-1.jpeg' alt='NFT'><span>NFT</span>";
-    else if (out === "lose") html = "LOSE<small>treasury</small>";
-    else if (out === "win") html = "WIN<small>doubled</small>";
-    else html = "+" + String(out).replace("+", "") + "<small>pts</small>";
-    if (cells[1]) {
-      cells[1].className = "ri " + (out === "nft" ? "nft" : out === "lose" ? "lose" : "pts");
-      cells[1].innerHTML = html;
-    }
+    var cols = r.querySelectorAll(".f3d-rcol");
+    cols.forEach(function (c, i) {
+      c.classList.remove("spin", "win");
+      if (i === 2) {
+        c.innerHTML = reelTileHtml(finalReelTile(out));
+        if (out !== "lose") c.classList.add("win");
+      } else {
+        c.innerHTML = reelTileHtml(randomReelTile());
+      }
+    });
     var h = r.querySelector(".f3d-reel-hint");
-    if (h) h.textContent = out === "lose" ? "No luck — better next time." : "You won! Result confirmed.";
+    if (h) h.textContent = out === "lose" ? "No luck — better next time." : "You won! Prize revealed.";
   }
   function animReel() {
     var r = $("f3dDomReel"); if (!r) return;
     sfx.spin();
-    var reels = r.querySelectorAll(".f3d-reel");
-    reels.forEach(function (x) { x.classList.add("spinning"); });
-    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Spinning…";
+    var cols = Array.prototype.slice.call(r.querySelectorAll(".f3d-rcol"));
+    cols.forEach(function (c) { c.classList.add("spin"); });
+    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Rolling…";
     vibrate(12);
-    var t0 = performance.now(), settled = false, w = null;
-    (function frame() {
-      var p = Math.min(1, (performance.now() - t0) / 1900);
-      if (p < 1 && Math.random() < 0.25) {
-        r.querySelectorAll(".f3d-reel .ri").forEach(function (c, i) {
-          var syms = i === 1 ? ["+3", "+6", "+9", "+12", "+15"] : ["B", "NFT", "★", "B"];
-          var sym = syms[Math.floor(Math.random() * syms.length)];
-          c.className = "ri " + (i === 1 ? "pts" : "coin");
-          c.innerHTML = i === 1 ? sym + "<small>pts</small>" : "<b>" + sym + "</b>";
-        });
+    var stopped = false, rolling = true, delay = 65;
+    function rollOnce() {
+      if (!rolling) return;
+      cols.forEach(function (c, i) {
+        c.innerHTML = reelTileHtml(randomReelTile());
+      });
+      if (Math.random() < 0.18) tone(520 + Math.random() * 300, 0.04, "triangle", 0.02);
+      setTimeout(rollOnce, delay);
+    }
+    rollOnce();
+    var t0 = performance.now();
+    (function waitResult() {
+      if (stopped) return;
+      if (S.result) {
+        // Gradually slow the reels before settling on the final result.
+        var steps = [140, 210, 300, 420, 560];
+        var idx = 0;
+        (function slow() {
+          if (idx >= steps.length) {
+            rolling = false; stopped = true;
+            cols.forEach(function (c) { c.classList.remove("spin"); });
+            sfx.land();
+            paintReelOutcome(S.result.outcome);
+            return;
+          }
+          cols.forEach(function (c) { c.innerHTML = reelTileHtml(randomReelTile()); });
+          setTimeout(slow, steps[idx++]);
+        })();
+      } else if (performance.now() - t0 > 12000) {
+        rolling = false; stopped = true;
+        cols.forEach(function (c) { c.classList.remove("spin"); });
+      } else {
+        requestAnimationFrame(waitResult);
       }
-      if (p >= 1 && !settled) {
-        settled = true; sfx.land();
-        reels.forEach(function (x) { x.classList.remove("spinning"); });
-        w = setInterval(function () {
-          if (!S.result) return;
-          clearInterval(w);
-          paintReelOutcome(S.result.outcome);
-        }, 60);
-      } else if (p < 1) requestAnimationFrame(frame);
     })();
   }
   function animCards() {
@@ -957,7 +1143,11 @@
         if (!c) return;
         var f = c.querySelector(".f3d-dfront");
         if (f) {
-          if (out === "nft") { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>NFT</b><span>you won</span>"; }
+          if (out === "nft") {
+            var art = REEL_ART[Math.floor(Math.random() * REEL_ART.length)];
+            f.className = "f3d-dface f3d-dfront";
+            f.innerHTML = "<img src='" + art + "' alt='Belief NFT'><b>Belief NFT</b><span>from the vault</span>";
+          }
           else if (out === "lose") { f.className = "f3d-dface f3d-dfront lose"; f.innerHTML = "<b>LOST</b><span>to treasury</span>"; }
           else if (out === "win") { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>WIN</b><span>points doubled</span>"; }
           else { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>+" + String(out).replace("+", "") + "</b><span>points won</span>"; }
@@ -1028,7 +1218,10 @@
       + '    <span class="f3d-gtitle" id="f3dGTitle"></span>'
       + '    <span class="f3d-bal" id="f3dBal">0 pts</span>'
       + '  </div>'
-      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div><div class="f3d-domreel" id="f3dDomReel"><div class="f3d-reel-top"><span class="f3d-ochip">NFT win</span><span class="f3d-ochip">+3</span><span class="f3d-ochip">+6</span><span class="f3d-ochip on">+9</span><span class="f3d-ochip">+12</span><span class="f3d-ochip">+15</span><span class="f3d-ochip">Lose</span></div><div class="f3d-reelbox"><div class="f3d-reel"><div class="ri coin"><b>B</b></div></div><div class="f3d-reel"><div class="ri pts">+9<small>pts</small></div></div><div class="f3d-reel"><div class="ri coin"><b>B</b></div></div><div class="f3d-reel-lever"><b></b>SPIN</div></div><div class="f3d-reel-hint">Press Flip to spin the reels</div></div><div class="f3d-domcards" id="f3dDomCards"><div class="f3d-dcard" data-dc="0"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="1"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="2"><div class="f3d-dface f3d-dback"><b>B</b></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dhint" id="f3dCardHint">Tap a card to pick it</div></div><div class="f3d-res" id="f3dRes"></div></div>'
+      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div>'
+      + '    <div class="f3d-domreel" id="f3dDomReel"><div class="f3d-reel-top"><span class="f3d-ochip">Belief NFT</span><span class="f3d-ochip">+3</span><span class="f3d-ochip">+6</span><span class="f3d-ochip on">+9</span><span class="f3d-ochip">+12</span><span class="f3d-ochip">+15</span><span class="f3d-ochip">Lose</span></div><div class="f3d-reelbox"><div class="f3d-reelstrip"><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-1.jpeg" alt="Belief NFT"><span>NFT</span></div></div><div class="f3d-rcol"><div class="f3d-rtile pts">+9<small>PTS</small></div></div><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-2.jpeg" alt="Belief NFT"><span>NFT</span></div></div><div class="f3d-rcol"><div class="f3d-rtile pts">+15<small>PTS</small></div></div><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-3.jpeg" alt="Belief NFT"><span>NFT</span></div></div></div><div class="f3d-reel-lever"><b></b>SPIN</div></div><div class="f3d-reel-hint">Press Start Rolling to spin the prize reels</div></div>'
+      + '    <div class="f3d-dombox" id="f3dDomBox"><div class="f3d-chests"><div class="f3d-chest" data-box="0"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div><div class="f3d-chest" data-box="1"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div><div class="f3d-chest" data-box="2"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div></div><div class="f3d-domhint" id="f3dBoxHint">Pick a chest to open</div></div>'
+      + '    <div class="f3d-domcards" id="f3dDomCards"><div class="f3d-dcard" data-dc="0"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="1"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="2"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dhint" id="f3dCardHint">Tap a card to pick it</div></div><div class="f3d-res" id="f3dRes"></div></div>'
       + '  <div class="f3d-mode">'
       + '    <button class="f3d-mbtn on" type="button" data-mode="points"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v8"/></svg>Play with Points</button>'
       + '    <button class="f3d-mbtn" type="button" data-mode="nft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 15l4-4 4 4 3-3 5 5"/></svg>Play with NFT</button>'
@@ -1080,12 +1273,24 @@
     $("f3dVib").addEventListener("click", function () { S.vib = !S.vib; this.classList.toggle("off", !S.vib); });
     $("f3dMinus").addEventListener("click", function () { var a = $("flAmount"); if (a) a.value = Math.max(1, (parseInt(a.value, 10) || 0) - 100); });
     $("f3dPlus").addEventListener("click", function () { var a = $("flAmount"); if (a) a.value = (parseInt(a.value, 10) || 0) + 100; });
-    document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (b) { b.addEventListener("click", function () { document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (x) { x.classList.toggle("on", x === b); }); }); });
+    document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var side = b.getAttribute("data-side");
+        document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (x) { x.classList.toggle("on", x === b); });
+        // Sync the app's picked side for both points and NFT modes.
+        try {
+          document.querySelectorAll('[data-side-group] [data-side="' + side + '"]').forEach(function (leg) { leg.click(); });
+        } catch (e) {}
+        sfx.card(); vibrate(6);
+        msg(side === "tails" ? "Tails selected." : "Heads selected.", "ok");
+      });
+    });
     // show heads/tails only for the coin game
     var _open = openGame;
     openGame = function (g) { _open(g); var cs = $("f3dCoinSide"); if (cs) cs.style.display = g === "coin" ? "flex" : "none"; };
     wrap.querySelectorAll("[data-game]").forEach(function (b) { b.onclick = null; b.addEventListener("click", function () { openGame(b.getAttribute("data-game")); }); });
     wireDomCards();
+    wireDomBox();
     buildArcSide();
     initWalletSync();
     try {
