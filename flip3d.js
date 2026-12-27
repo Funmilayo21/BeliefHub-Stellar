@@ -843,13 +843,18 @@
     });
   }
 
-  function openGame(g) {
+  function openGame(g, opts) {
+    opts = opts || {};
+    if (!TITLES[g]) return;
+    if (!$("f3dGame")) build();
     if (!walletConnected()) {
       gateNote(true);
-      try { var c0 = document.getElementById("flConnectBtn"); if (c0) { c0.scrollIntoView({ behavior: "smooth", block: "center" }); } } catch (e) {}
-      return;
-    }
-    gateNote(false);
+      if (!opts.fromRoute) {
+        try { var c0 = document.getElementById("flConnectBtn"); if (c0) { c0.scrollIntoView({ behavior: "smooth", block: "center" }); } } catch (e) {}
+        return;
+      }
+      // Direct/shared link: still open the game screen; controls prompt to connect.
+    } else gateNote(false);
     S.game = g;
     var pick = $("f3dPick"), game = $("f3dGame");
     if (!pick || !game) return;
@@ -866,6 +871,7 @@
     try { if (typeof window.__flipOnShow === "function") window.__flipOnShow(); } catch (e) {}
     setTimeout(paintBal, 900);
     loadScene(g);
+    if (!opts.fromRoute) { try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl(g, false); } catch (e) {} }
   }
   function backToPick() {
     if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0;
@@ -879,6 +885,7 @@
     try { window.scrollTo(0, 0); } catch (e) {}
     hideResult();
     msg("");
+    try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl("", false); } catch (e) {}
   }
 
   function loadScene(g) {
@@ -1476,10 +1483,37 @@
       if (_btn) new MutationObserver(function () { if (walletConnected()) gateNote(false); }).observe(_btn, { attributes: true, attributeFilter: ["hidden", "style", "disabled"], childList: true, subtree: true });
     } catch (e) {}
     window.__beliefFlip3D = { open: openGame, back: backToPick, close: backToPick };
+    // Route sync hooks used by app.js router.
+    window.__flipSetUrl = function (game, replace) {
+      try {
+        if (typeof window.__flipSetGameUrl === "function") window.__flipSetGameUrl(game, replace);
+      } catch (e) {}
+    };
+    window.__flipOpenFromRoute = function () {
+      try {
+        var g = (typeof window.__flipGameFromLocation === "function") ? window.__flipGameFromLocation() : "";
+        if (g) {
+          // Open the game screen directly (wallet gate is shown inside the panel if needed).
+          openGame(g, { fromRoute: true });
+          return true;
+        }
+        if (S.game) backToPick();
+      } catch (e) {}
+      return false;
+    };
+    window.__flipSyncRoute = function () { window.__flipOpenFromRoute(); };
   }
 
-  document.addEventListener("DOMContentLoaded", build);
-  if (document.readyState !== "loading") build();
+  function initRouteOpen() {
+    try {
+      if (window.currentRoute === "flip" || (typeof window.__flipGameFromLocation === "function" && window.__flipGameFromLocation())) {
+        window.__flipOpenFromRoute && window.__flipOpenFromRoute();
+      }
+    } catch (e) {}
+  }
+  document.addEventListener("DOMContentLoaded", function () { build(); initRouteOpen(); });
+  if (document.readyState !== "loading") { build(); initRouteOpen(); }
+
   window.addEventListener("hashchange", function () {
     try { if (S.game) backToPick(); } catch (e) {}
     try { document.body.classList.remove("f3d-open", "drawer-open"); } catch (e2) {}
