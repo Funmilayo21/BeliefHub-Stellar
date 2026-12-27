@@ -1,430 +1,407 @@
 /* ==========================================================
-   BELIEF — Flip 3D gaming layer (Three.js) — premium emerald/gold
-   Front-end only. All outcomes still come from the existing handlers:
-     Points mode -> #flPointsBtn (backend flipPoints: 30% win / 70% lose)
-     NFT mode    -> #flNftBtn    (FlipVault V5 flipMixed on-chain)
-   This file adds: "Choose Your Game" screen, Points/NFT mode choice,
-   3D coin / treasure box / prize wheel / cards, wager stepper, sounds,
-   vibration and result reveals. Odds are not shown.
+   BELIEF — Spin Quest prize wheel (single game)
+   Replaces the old four-game layer. Front-end only.
+   All outcomes still come from the existing handlers:
+     Points mode -> #flPointsBtn (backend flipPoints)
+     NFT mode    -> #flNftBtn    (FlipVault / treasury flow)
+   This file adds: the BELIEF Spin Quest hub card, fullscreen
+   wheel overlay, Points/NFT mode toggle (wheel contents change
+   with the mode), wager stepper, sound, vibration, result popup,
+   and routing glue for /flip and /flip/wheel (+ aliases).
    ========================================================== */
 (function beliefFlip3D() {
-  var THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
-  var THREE = null, loading = null;
-  var S = { game: null, mode: "points", sound: true, vib: true, busy: false, pickedCard: 1, pickedBox: null, result: null, assets: {}, renderer: null, scene: null, camera: null, content: null, raf: 0 };
-
-  /* ---------------- sound ---------------- */
-  var actx = null;
-  function ac() { try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); return actx; } catch (e) { return null; } }
-  function tone(freq, dur, type, vol, slideTo) {
-    if (!S.sound) return; var c = ac(); if (!c) return;
-    try { var o = c.createOscillator(), g = c.createGain(); o.type = type || "sine"; o.frequency.setValueAtTime(freq, c.currentTime);
-      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, c.currentTime + dur);
-      g.gain.setValueAtTime(vol || 0.06, c.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
-      o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + dur + 0.02); } catch (e) {}
-  }
-  function noise(dur, vol) {
-    if (!S.sound) return; var c = ac(); if (!c) return;
-    try { var n = c.sampleRate * dur, buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
-      for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-      var s = c.createBufferSource(), g = c.createGain(); s.buffer = buf; g.gain.value = vol || 0.05; s.connect(g); g.connect(c.destination); s.start(); } catch (e) {}
-  }
-  var sfx = {
-    spin: function () { tone(380, 0.45, "triangle", 0.05, 900); },
-    land: function () { tone(170, 0.16, "square", 0.06, 90); tone(1300, 0.22, "sine", 0.05, 720); },
-    shake: function () { noise(0.2, 0.045); },
-    open: function () { tone(280, 0.35, "triangle", 0.06, 1150); noise(0.35, 0.045); },
-    wheel: function () { tone(240, 1.3, "sawtooth", 0.028, 110); },
-    card: function () { noise(0.1, 0.045); tone(680, 0.1, "triangle", 0.04, 1100); },
-    win: function () { [523, 659, 784, 1047].forEach(function (f, i) { setTimeout(function () { tone(f, 0.2, "sine", 0.06); }, i * 85); }); },
-    lose: function () { tone(300, 0.35, "sine", 0.05, 150); }
+  var S = {
+    game: null,
+    mode: "points",
+    busy: false,
+    sound: true,
+    vib: true,
+    angle: 0,
+    speed: 780,
+    spinRaf: 0,
+    spinTok: 0,
+    poll: 0,
+    landTimer: 0,
+    popTimer: 0,
+    runToken: 0,
+    result: null,
+    lastResult: null,
+    resolving: false,
+    landing: false,
+    landed: false,
+    openedFromHub: false,
+    wasOpen: false,
+    retried: false,
+    clickAt: 0,
+    t0: 0,
+    segments: [],
+    prevNft: "",
+    prevNftMsg: "",
+    prevPtsMsg: "",
+    prevPtsResult: "",
+    countdownIv: 0
   };
-  function vibrate(ms) { try { if (S.vib && navigator.vibrate) navigator.vibrate(ms || 15); } catch (e) {} }
 
-  /* ---------------- styles (reference: black + emerald + gold) ---------------- */
-  var CSS = ''
-    + '#f3d{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-gold-d:#9A6B12;--f-em:#12B76A;--f-em2:#2BE07A;--f-em-d:#0A5A3C;--f-bg:#06110D;--f-panel:#08130F;--f-line:rgba(245,197,66,.28);--f-txt:#EAF3EC;--f-mut:#9AB3A5;position:relative;margin:0 0 10px;font-family:var(--body);color:var(--f-txt)}'
-    + '#f3d *{box-sizing:border-box}'
-    + '.f3d-panel{position:relative;background:radial-gradient(700px 300px at 50% 0%,#0D2B20 0%,#06110D 62%);border:1px solid var(--f-line);border-radius:26px;padding:16px 16px 18px;box-shadow:0 24px 60px -28px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.05);overflow:hidden}'
-    + '.f3d-panel::before{content:"";position:absolute;inset:-1px;border-radius:26px;pointer-events:none;background:linear-gradient(180deg,rgba(43,224,122,.25),transparent 30%);opacity:.6}'
-    + '.f3d-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;position:relative;z-index:2}'
-    + '.f3d-brand{display:flex;align-items:center;gap:9px;font-family:var(--display);font-weight:700;font-size:17px;letter-spacing:.01em;color:#fff}'
-    + '.f3d-brand i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#1E6B4C,#0A2A1E);border:2px solid var(--f-gold);color:var(--f-gold);font-style:normal;font-family:var(--display);font-weight:700;font-size:19px}'
-    + '.f3d-brand em{font-style:normal;color:var(--f-em2)}'
-    + '.f3d-x{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#fff;display:grid;place-items:center;cursor:pointer;font-size:16px;line-height:1}'
-    + '.f3d-x:hover{background:rgba(255,255,255,.12)}'
-    + '.f3d-title{text-align:center;margin:6px 0 16px;position:relative;z-index:2}'
-    + '.f3d-title h3{margin:0;font-family:var(--display);font-weight:700;font-size:clamp(24px,3.4vw,34px);letter-spacing:-.02em;color:#fff}'
-    + '.f3d-title h3 em{font-style:normal;color:var(--f-em2)}'
-    + '.f3d-title p{margin:6px 0 0;color:var(--f-mut);font-size:13.5px}'
-    + '.f3d-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;position:relative;z-index:2}'
-    + '.f3d-card{position:relative;background:linear-gradient(180deg,#0C1F18,#07130F);border:1px solid rgba(245,197,66,.22);border-radius:18px;padding:12px 10px 12px;text-align:center;cursor:pointer;color:var(--f-txt);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease,border-color .2s ease;font-family:var(--body)}'
-    + '.f3d-card:hover{transform:translateY(-5px);border-color:var(--f-gold);box-shadow:0 16px 34px -18px rgba(245,197,66,.65)}'
-    + '.f3d-ico{height:104px;border-radius:12px;display:grid;place-items:center;margin-bottom:8px;background:radial-gradient(90px 70px at 50% 45%,#123A2B 0%,#06110D 78%);overflow:hidden}'
-    + '.f3d-ico svg{width:86px;height:86px;filter:drop-shadow(0 8px 14px rgba(0,0,0,.55))}'
-    + '.f3d-card h4{margin:0 0 2px;font-family:var(--body);font-weight:800;font-size:14.5px;color:#fff}'
-    + '.f3d-card p{margin:0 0 9px;font-size:11px;color:var(--f-mut);line-height:1.35;min-height:28px}'
-    + '.f3d-play{display:inline-flex;align-items:center;gap:5px;background:var(--f-em2);color:#04170E;border-radius:999px;padding:6px 14px;font-size:12px;font-weight:800}'
-    + '.f3d-play svg{width:11px;height:11px}'
+  var ART = ["art-1.jpeg", "art-2.jpeg", "art-3.jpeg", "art-4.jpeg", "art-5.jpeg", "art-6.jpeg", "art-7.jpeg", "art-8.jpeg"];
+  var PTS_VALUES = [3, 6, 9, 12, 15];
+  var SEG_COUNT = 16;
+  var SEG_DEG = 360 / SEG_COUNT;
+  var FACE_R = 178;
+  var CX = 200, CY = 200;
+  var MIN_SPIN_MS = 1800;
+  var LAND_MS = 2100;
 
-    + '.f3d-game{display:none}'
-    + '.f3d-game.on{display:flex;flex-direction:column;position:fixed;inset:0;z-index:950;border-radius:0;padding:14px 16px 18px;background:radial-gradient(900px 480px at 50% 0%,#0D2B20 0%,#06110D 62%);overflow:auto}'
-    + '.f3d-game.on .f3d-stage{flex:1 1 auto;height:auto;min-height:240px;max-height:none}'
-    + '.f3d-game.on .f3d-bar,.f3d-game.on .f3d-mode,.f3d-game.on .f3d-ctrl,.f3d-game.on .f3d-msg,.f3d-game.on .f3d-hint,.f3d-game.on .f3d-tools{flex:0 0 auto}'
-    + 'body.f3d-open{overflow:hidden}'
-    + '.f3d-game.on{display:block}'
-    + '.f3d-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;position:relative;z-index:3;margin-bottom:6px}'
-    + '.f3d-back{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;border-radius:999px;padding:7px 14px;font-weight:700;font-size:12px;cursor:pointer}'
-    + '.f3d-back:hover{background:rgba(255,255,255,.13)}'
-    + '.f3d-gtitle{display:flex;align-items:center;gap:8px;font-family:var(--display);font-weight:700;font-size:20px;color:#fff;letter-spacing:-.01em}'
-    + '.f3d-gtitle svg{width:24px;height:24px}'
-    + '.f3d-bal{display:inline-flex;align-items:center;gap:6px;background:rgba(18,183,106,.18);border:1px solid rgba(43,224,122,.45);color:#B8FFD8;border-radius:999px;padding:6px 12px;font-family:var(--mono);font-size:12px;font-weight:700}'
-    + '.f3d-bal::before{content:"";width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFE08A,#C9962B);display:inline-block}'
-
-    + '.f3d-stage{position:relative;height:min(46vh,360px);min-height:240px;border-radius:18px;overflow:hidden;background:radial-gradient(360px 220px at 50% 38%,#0F3526 0%,#07130F 62%,#040B08 100%);border:1px solid rgba(43,224,122,.12)}'
-    + '.f3d-stage canvas{display:block;width:100%!important;height:100%!important}'
-    + '.f3d-fb{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:20px;color:var(--f-mut);font-size:13px}'
-    + '.f3d-fb.on{display:grid}'
-    + '.f3d-res{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.6);opacity:0;pointer-events:none;text-align:center;transition:transform .35s cubic-bezier(.2,1.4,.4,1),opacity .25s ease;z-index:6;padding:0 14px}'
-    + '.f3d-res.on{opacity:1;transform:translate(-50%,-50%) scale(1)}'
-    + '.f3d-res b{display:block;font-family:var(--display);font-weight:700;font-size:clamp(26px,4.6vw,42px);letter-spacing:-.02em;color:var(--f-gold2);text-shadow:0 6px 24px rgba(0,0,0,.7)}'
-    + '.f3d-res.lose b{color:#FF9B8A}'
-    + '.f3d-res span{display:block;margin-top:4px;font-size:12.5px;color:#EAF3EC;font-weight:600}'
-
-    + '.f3d-mode{display:flex;justify-content:center;gap:8px;margin-top:12px;position:relative;z-index:3}'
-    + '.f3d-mbtn{appearance:none;border:1px solid rgba(245,197,66,.3);background:rgba(0,0,0,.25);color:#DCE9E1;border-radius:999px;padding:8px 18px;font-family:var(--body);font-weight:800;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}'
-    + '.f3d-mbtn.on{background:linear-gradient(180deg,#1A5E43,#0D3A29);border-color:var(--f-gold);color:#fff;box-shadow:0 8px 20px -10px rgba(245,197,66,.6)}'
-    + '.f3d-mbtn svg{width:14px;height:14px}'
-
-    + '.f3d-ctrl{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:12px;position:relative;z-index:3}'
-    + '.f3d-side{display:flex;gap:8px;align-items:center}'
-    + '.f3d-side button{appearance:none;border:1px solid rgba(245,197,66,.35);background:rgba(0,0,0,.3);color:#F4E3B0;border-radius:999px;padding:9px 18px;font-weight:800;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}'
-    + '.f3d-side button.on{background:linear-gradient(180deg,#1A5E43,#0D3A29);border-color:var(--f-gold);color:#fff}'
-    + '.f3d-wager{display:inline-flex;align-items:center;gap:6px;color:#DCE9E1;font-size:12.5px;font-weight:700}'
-    + '.f3d-wager .lbl{color:var(--f-mut);font-weight:700}'
-    + '.f3d-wager .step{width:30px;height:30px;border-radius:50%;border:1px solid rgba(245,197,66,.4);background:rgba(0,0,0,.3);color:#F5C542;font-size:16px;font-weight:800;cursor:pointer;line-height:1}'
-    + '.f3d-wager input{width:74px;text-align:center;background:#0B1B15;border:1px solid rgba(245,197,66,.35);border-radius:10px;color:#fff;font-family:var(--mono);font-size:14px;padding:8px 6px}'
-    + '.f3d-wager input::-webkit-outer-spin-button,.f3d-wager input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}'
-    + '.f3d-go{appearance:none;border:0;background:linear-gradient(180deg,#2BE07A,#12A85E);color:#04170E;border-radius:999px;padding:11px 34px;font-family:var(--body);font-weight:900;font-size:14px;cursor:pointer;box-shadow:0 12px 26px -12px rgba(43,224,122,.85);display:inline-flex;align-items:center;gap:8px;letter-spacing:.01em}'
-    + '.f3d-go.gold{background:linear-gradient(180deg,#FFE08A,#E8B230);box-shadow:0 12px 26px -12px rgba(245,197,66,.9)}'
-    + '.f3d-go:disabled{opacity:.5;cursor:default}'
-    + '.f3d-go svg{width:15px;height:15px}'
-    + '.f3d-msg{margin-top:10px;text-align:center;font-size:12.5px;color:var(--f-mut);min-height:16px;position:relative;z-index:3}'
-    + '.f3d-msg.ok{color:#B8FFD8}.f3d-msg.err{color:#FF9B8A}'
-    + '.f3d-hint{margin-top:8px;text-align:center;font-family:var(--display);font-weight:700;font-size:15px;color:#fff}'
-    + '.f3d-hint small{display:block;font-family:var(--body);font-weight:600;font-size:11.5px;color:var(--f-mut);margin-top:2px}'
-    + '.f3d-tools{display:flex;justify-content:center;gap:8px;margin-top:10px;position:relative;z-index:3}'
-    + '.f3d-tool{width:30px;height:30px;border-radius:50%;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#DCE9E1;display:grid;place-items:center;cursor:pointer;font-size:12px}'
-    + '.f3d-tool.off{opacity:.35}'
-    + '.f3d-domcards{position:absolute;inset:0;display:none;align-items:center;justify-content:center;gap:22px;z-index:4;perspective:1200px}'
-    + '.f3d-domcards.on{display:flex}'
-    + '.f3d-dcard{width:132px;height:188px;position:relative;cursor:pointer;transform-style:preserve-3d;transition:transform .45s cubic-bezier(.2,.8,.2,1)}'
-    + '.f3d-dcard:hover{transform:translateY(-10px)}'
-    + '.f3d-dcard.picked{transform:translateY(-14px)}'
-    + '.f3d-dcard.flipped{transform:translateY(-8px) rotateY(180deg)}'
-    + '.f3d-dface{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:grid;place-items:center;box-shadow:0 18px 34px -16px rgba(0,0,0,.7);overflow:hidden}'
-    + '.f3d-dback{background:radial-gradient(circle at 50% 42%,#0E2A1F 0%,#0B1B15 60%,#06110D 100%);border:3px solid #F5C542;box-shadow:0 18px 34px -16px rgba(0,0,0,.7),inset 0 0 0 4px rgba(245,197,66,.25)}'
-    + '.f3d-dback::before{content:"";position:absolute;inset:10px;border-radius:9px;border:1px solid rgba(245,197,66,.45)}'
-    + '.f3d-dback b{position:relative;z-index:1;width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#2A7A5A,#0E2A1F);border:3px solid #F5C542;color:#F5C542;font-family:var(--display);font-weight:700;font-size:32px}'
-    + '.f3d-dfront{transform:rotateY(180deg);flex-direction:column;gap:4px;text-align:center;background:#0E6A49;border:3px solid #F5C542;color:#FFF3C4;font-family:var(--display);font-weight:700}'
-    + '.f3d-dfront.lose{background:#12251D}'
-    + '.f3d-dfront b{font-size:34px;line-height:1;letter-spacing:-.02em}'
-    + '.f3d-dfront span{font-family:var(--body);font-weight:800;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase}'
-    + '.f3d-dhint{position:absolute;left:0;right:0;bottom:12px;text-align:center;font-family:var(--body);font-weight:700;font-size:12px;color:#B8FFD8;z-index:5}'
-    + '@media(max-width:560px){.f3d-domcards{gap:10px}.f3d-dcard{width:92px;height:132px}.f3d-dback b{width:44px;height:44px;font-size:23px}.f3d-dfront b{font-size:26px}}'
-    + '.f3d-gate{display:none;align-items:center;justify-content:center;gap:10px;margin:0 0 12px;padding:10px 14px;border-radius:14px;background:rgba(245,197,66,.12);border:1px solid rgba(245,197,66,.45);color:#FFE9A8;font-weight:700;font-size:12.5px;position:relative;z-index:3}'
-    + '.f3d-gate button{appearance:none;border:0;background:linear-gradient(180deg,#FFE08A,#E8B230);color:#04170E;border-radius:999px;padding:7px 16px;font-weight:900;font-size:12px;cursor:pointer}'
-    + '.f3d-wallet{margin:2px 0 14px;position:relative;z-index:3}'
-    + '.f3d-wallet .fl-wallet{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:10px 12px;margin:0;display:flex;flex-direction:column;gap:6px}'
-    + '.f3d-wallet .fl-wallet-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}'
-    + '.f3d-wallet .fl-wallet-label{color:#DCE9E1;font-family:var(--body);font-weight:700;font-size:12.5px}'
-    + '.f3d-wallet .fl-wallet-label::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#2BE07A;margin-right:7px;vertical-align:middle;box-shadow:0 0 0 3px rgba(43,224,122,.25)}'
-    + '.f3d-wallet .fl-wallet-msg{color:#9AB3A5;font-size:11.5px}'
-    + '.f3d-wallet .fl-wallet-warn{color:#FF9B8A;font-size:11.5px}'
-    + '.f3d-wallet .fl-pill{background:rgba(18,183,106,.2);border:1px solid rgba(43,224,122,.5);color:#B8FFD8;border-radius:999px;padding:6px 12px;font-family:var(--mono);font-size:12px}'
-    + '.f3d-wallet #flConnectBtn{background:linear-gradient(180deg,#2BE07A,#12A85E)!important;color:#04170E!important;border:0!important;border-radius:999px!important;padding:8px 18px!important;font-weight:900!important;box-shadow:0 10px 22px -12px rgba(43,224,122,.9)}'
-    + '.f3d-prizes{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:7px;margin-top:14px;position:relative;z-index:3}'
-    + '.f3d-prizes-t{width:100%;text-align:center;font-family:var(--body);font-size:10.5px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--f-mut);margin-bottom:2px}'
-    + '.f3d-pz{display:inline-flex;flex-direction:column;align-items:center;gap:1px;padding:5px 11px;border-radius:999px;border:1px solid rgba(245,197,66,.35);background:rgba(0,0,0,.28);color:#FFE9A8;font-family:var(--body);font-weight:800;font-size:11.5px;white-space:nowrap}'
-    + '.f3d-pz small{font-weight:600;font-size:9.5px;color:var(--f-mut);letter-spacing:0}'
-    + '.f3d-pz.nft{background:linear-gradient(180deg,#1A5E43,#0D3A29);border-color:var(--f-gold);color:#fff}'
-    + '.f3d-pz.nft small{color:#BFE9D2}'
-    + '.f3d-pz.lose{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.16);color:#C9D8CF}'
-
-    /* ---------- ARCADE LAYOUT (reference: dark emerald + gold game console) ---------- */
-    + '.f3d-game.on{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-areas:"bar bar" "stage side" "mode side" "hint side" "ctrl side" "msg side" "tools side";column-gap:18px;align-content:start;align-items:start}'
-    + '.f3d-game.on .f3d-bar{grid-area:bar}'
-    + '.f3d-game.on .f3d-stage{grid-area:stage;border-radius:26px;border:2px solid rgba(245,197,66,.55);box-shadow:0 0 0 6px rgba(245,197,66,.08),0 30px 70px -30px rgba(0,0,0,.9),inset 0 0 60px rgba(0,0,0,.55)}'
-    + '.f3d-game.on .f3d-mode{grid-area:mode;justify-content:center}'
-    + '.f3d-game.on .f3d-hint{grid-area:hint}'
-    + '.f3d-game.on .f3d-ctrl{grid-area:ctrl}'
-    + '.f3d-game.on .f3d-msg{grid-area:msg}'
-    + '.f3d-game.on .f3d-tools{grid-area:tools}'
-    + '.f3d-arcside{grid-area:side;background:linear-gradient(180deg,rgba(10,32,24,.95),rgba(6,17,13,.95));border:1px solid rgba(245,197,66,.35);border-radius:22px;padding:16px 14px;box-shadow:0 24px 60px -30px rgba(0,0,0,.9)}'
-    + '.f3d-arcside h5{margin:0 0 4px;font-family:var(--display);font-weight:700;font-size:17px;color:#fff;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}'
-    + '.f3d-arcside h5::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--f-gold);box-shadow:0 0 10px var(--f-gold)}'
-    + '.f3d-arcside p{margin:0 0 12px;font-size:11.5px;color:var(--f-mut);line-height:1.4}'
-    + '.f3d-odds-list{display:flex;flex-direction:column;gap:7px}'
-    + '.f3d-odd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:12px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);font-family:var(--body);font-weight:800;font-size:12.5px;color:#EAF3EC}'
-    + '.f3d-odd b{font-family:var(--mono);font-size:12px;color:#FFE08A;font-weight:700}'
-    + '.f3d-odd.nft{background:linear-gradient(90deg,rgba(245,197,66,.22),rgba(18,183,106,.18));border-color:rgba(245,197,66,.55);color:#fff}'
-    + '.f3d-odd.nft b{color:#FFE08A}'
-    + '.f3d-odd.lose{background:rgba(255,255,255,.03);color:#C9D8CF;border-color:rgba(255,255,255,.10)}'
-    + '.f3d-odd.lose b{color:#9AB3A5}'
-
-    + '/* ---------- styled game list ---------- */'
-    + '.f3d-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}'
-    + '.f3d-card{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 13px;background:linear-gradient(135deg,rgba(18,183,106,.10),rgba(6,17,13,.96));border:1px solid rgba(245,197,66,.28)}'
-    + '.f3d-card:hover{transform:translateY(-3px)}'
-    + '.f3d-card .f3d-ico{flex:0 0 64px;width:64px;height:64px;margin:0;border-radius:14px}'
-    + '.f3d-card .f3d-ico svg{width:50px;height:50px}'
-    + '.f3d-card .f3d-cbody{flex:1 1 auto;min-width:0}'
-    + '.f3d-card h4{margin:0 0 2px;font-size:15px}'
-    + '.f3d-card p{margin:0 0 7px;min-height:0;font-size:11px}'
-    + '.f3d-card .f3d-play{padding:5px 12px;font-size:11px}'
-    + '.f3d-card .f3d-tag{position:absolute;top:9px;right:10px;font-family:var(--mono);font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:#FFE08A;background:rgba(245,197,66,.14);border:1px solid rgba(245,197,66,.35);border-radius:999px;padding:2px 7px}'
-    + '.f3d-domreel{position:absolute;inset:0;display:none;z-index:5;padding:14px;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:radial-gradient(520px 280px at 50% 25%,#123B2B 0%,#07130F 70%)}'
-    + '.f3d-domreel.on{display:flex}'
-    + '.f3d-reel-top{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}'
-    + '.f3d-ochip{font-family:var(--mono);font-size:9.5px;font-weight:700;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#CFE0D5}'
-    + '.f3d-ochip.on{background:linear-gradient(180deg,#FFE08A,#E8B230);border-color:#FFE08A;color:#1A1203}'
-    + '.f3d-reelbox{display:flex;align-items:center;justify-content:center;gap:6px;width:min(100%,460px);padding:10px;border-radius:999px;background:linear-gradient(180deg,#10261E,#07130F);border:2px solid rgba(245,197,66,.55);box-shadow:0 18px 40px -20px rgba(0,0,0,.9),inset 0 0 28px rgba(0,0,0,.6)}'
-    + '.f3d-reel{flex:1 1 0;height:108px;border-radius:14px;background:#F6F1E6;color:#121A17;display:grid;place-items:center;overflow:hidden;border:2px solid rgba(245,197,66,.7);box-shadow:inset 0 8px 16px rgba(0,0,0,.18);position:relative}'
-    + '.f3d-reel .ri{display:flex;flex-direction:column;align-items:center;gap:3px;font-family:var(--display);font-weight:700;font-size:27px;line-height:1;text-align:center}'
-    + '.f3d-reel .ri small{font-family:var(--body);font-weight:700;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#5A4A2A}'
-    + '.f3d-reel .ri.nft img{width:56px;height:56px;border-radius:9px;object-fit:cover;border:2px solid #C9A860}'
-    + '.f3d-reel .ri.pts{color:#3F7A4E}'
-    + '.f3d-reel .ri.coin b{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#FFE08A,#C9962B);border:3px solid #8E6A1F;color:#3B2606;font-size:24px}'
-    + '.f3d-reel .ri.lose{color:#A8321F}'
-    + '.f3d-reel.spinning .ri{animation:f3dReelSpin .16s linear infinite}'
-    + '@keyframes f3dReelSpin{0%{transform:translateY(-10px);opacity:.35}50%{transform:translateY(0);opacity:1}100%{transform:translateY(10px);opacity:.35}}'
-    + '.f3d-reel-lever{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:4px;color:#FFE08A;font-size:10px;font-weight:800}'
-    + '.f3d-reel-lever b{width:14px;height:44px;border-radius:8px;background:linear-gradient(180deg,#FFE08A,#B8862A);border:1px solid rgba(0,0,0,.3);box-shadow:0 0 10px rgba(245,197,66,.5)}'
-    + '.f3d-reel-hint{font-size:11px;color:#9AB3A5;text-align:center;min-height:15px}'
-    + '@media(max-width:560px){.f3d-reel{height:84px}.f3d-reel .ri{font-size:22px}.f3d-reel .ri.nft img{width:44px;height:44px}.f3d-reel .ri.coin b{width:40px;height:40px;font-size:19px}.f3d-domreel{padding:8px;gap:8px}}'
-    + '.f3d-odd .dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:8px;vertical-align:middle}'
-    + '.f3d-arcside .f3d-arcnote{margin-top:12px;padding:9px 11px;border-radius:12px;background:rgba(43,224,122,.10);border:1px solid rgba(43,224,122,.35);color:#B8FFD8;font-size:11px;line-height:1.4;font-weight:600}'
-    + '@media(max-width:900px){'
-    + '  .f3d-game.on{display:flex;flex-direction:column;gap:8px}'
-    + '  .f3d-arcside{order:20;padding:12px 11px;border-radius:18px}'
-    + '  .f3d-odds-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}'
-    + '  .f3d-odd{padding:7px 9px;font-size:11px}'
-    + '  .f3d-arcside h5{font-size:15px}.f3d-arcside p{display:none}.f3d-arcside .f3d-arcnote{margin-top:8px;font-size:10px}'
-    + '}'
-    + '.f3d-barleft{display:inline-flex;align-items:center;gap:8px}'
-    + '.f3d-menu{display:none!important}'
-    + '@media(min-width:761px){.f3d-menu{display:inline-flex!important;align-items:center;gap:6px}}'
-    + '.f3d-hide{display:none!important}'
-    + '.f3d-side #flOwnedList{display:flex;flex-wrap:wrap;gap:6px;max-height:70px;overflow:auto;justify-content:center}'
-    + '@media(max-width:760px){'
-    + '  .f3d-panel{padding:12px 11px 14px;border-radius:22px}'
-    + '  .f3d-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}'
-    + '  .f3d-ico{height:84px}.f3d-ico svg{width:68px;height:68px}'
-    + '  .f3d-card h4{font-size:13.5px}.f3d-card p{font-size:10.5px;min-height:26px}'
-    + '  .f3d-stage{height:38vh;min-height:210px}'
-    + '  .f3d-gtitle{font-size:16px}.f3d-gtitle svg{width:20px;height:20px}'
-    + '  .f3d-bal{font-size:11px;padding:5px 9px}'
-    + '  .f3d-go{flex:1 1 100%;justify-content:center}'
-    + '  .f3d-game.on{padding:10px 10px 14px}'
-    + '  .f3d-bar{flex-wrap:nowrap;gap:6px}'
-    + '  .f3d-back{flex:0 0 auto;padding:6px 10px;font-size:11.5px}'
-    + '  .f3d-gtitle{flex:1 1 auto;min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
-    + '  .f3d-bal{flex:0 0 auto;font-size:10.5px;padding:4px 8px}'
-    + '  .f3d-mode{gap:6px;margin-top:8px}.f3d-mbtn{padding:7px 12px;font-size:11.5px}'
-    + '  .f3d-ctrl{gap:6px;margin-top:8px}.f3d-wager input{width:64px}'
-    + '  .f3d-side button{padding:7px 12px;font-size:11.5px}'
-    + '}';
-
-  var CSS2 = ''
-    + '#f3d{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-em:#2F5CFF;--f-em2:#5B9BFF;--f-bg:#050817;--f-panel:#0A1230;--f-line:rgba(100,140,255,.38);--f-txt:#EAF1FF;--f-mut:#8FA3C8}'
-    + '.f3d-panel{background:radial-gradient(760px 340px at 50% 0%,#1B1B5A 0%,#0A1230 56%,#050817 100%);border:1px solid rgba(100,140,255,.38);box-shadow:0 24px 60px -28px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.07)}'
-    + '.f3d-panel::before{background:linear-gradient(180deg,rgba(91,155,255,.25),transparent 32%)}'
-    + '.f3d-brand i{background:radial-gradient(circle at 35% 30%,#5B9BFF,#1B2A8A);border-color:#8FB8FF;color:#fff}'
-    + '.f3d-brand em{color:#5B9BFF}'
-    + '.f3d-title h3 em{color:#5B9BFF}'
-    + '.f3d-card{background:linear-gradient(135deg,rgba(70,90,255,.18),rgba(10,16,40,.96));border:1px solid rgba(110,150,255,.4);box-shadow:0 10px 30px -20px rgba(50,90,255,.8)}'
-    + '.f3d-card:hover{border-color:#5B9BFF;box-shadow:0 16px 36px -18px rgba(80,130,255,.8)}'
-    + '.f3d-card .f3d-tag{color:#BFD6FF;background:rgba(80,130,255,.18);border-color:rgba(120,160,255,.45)}'
-    + '.f3d-card .f3d-play{background:linear-gradient(180deg,#5B9BFF,#2F5CFF);color:#fff}'
-    + '.f3d-ico{background:radial-gradient(90px 70px at 50% 45%,#232a7a 0%,#070b20 80%)}'
-    + '.f3d-game.on{background:radial-gradient(1000px 520px at 50% 0%,#1B1B5A 0%,#0A1230 55%,#040714 100%)}'
-    + '.f3d-stage{background:radial-gradient(460px 280px at 50% 40%,#1B2A6B 0%,#0A1230 65%,#040714 100%);border:1px solid rgba(100,140,255,.38);box-shadow:inset 0 0 70px rgba(0,0,0,.55),0 20px 60px -30px rgba(40,80,255,.5)}'
-    + '.f3d-bar{color:#EAF1FF}'
-    + '.f3d-back{background:rgba(80,130,255,.14);border-color:rgba(120,160,255,.4)}'
-    + '.f3d-bal{background:rgba(80,130,255,.18);border-color:rgba(120,160,255,.55);color:#DCE8FF}'
-    + '.f3d-mbtn{border-color:rgba(120,160,255,.4);background:rgba(10,16,40,.6);color:#DCE8FF}'
-    + '.f3d-mbtn.on{background:linear-gradient(180deg,#3C6BFF,#1B3ACB);border-color:#8FB8FF;color:#fff;box-shadow:0 8px 20px -10px rgba(70,120,255,.85)}'
-    + '.f3d-side button{border-color:rgba(120,160,255,.45);background:rgba(10,16,40,.65);color:#DCE8FF}'
-    + '.f3d-side button.on{background:linear-gradient(180deg,#3C6BFF,#1B3ACB);border-color:#8FB8FF;color:#fff}'
-    + '.f3d-wager{color:#DCE8FF}'
-    + '.f3d-wager .step{border-color:rgba(120,160,255,.5);background:rgba(10,16,40,.7);color:#8FB8FF}'
-    + '.f3d-wager input{background:#0A1230;border-color:rgba(120,160,255,.45);color:#fff}'
-    + '.f3d-go{background:linear-gradient(180deg,#5B9BFF,#2F5CFF);color:#fff;box-shadow:0 12px 26px -12px rgba(60,120,255,.95)}'
-    + '.f3d-go.gold{background:linear-gradient(180deg,#FFE08A,#E8B230);color:#1A1203}'
-    + '.f3d-arcside{background:linear-gradient(180deg,rgba(16,24,70,.96),rgba(5,8,23,.96));border:1px solid rgba(100,140,255,.38)}'
-    + '.f3d-arcside h5::before{background:#5B9BFF;box-shadow:0 0 10px #5B9BFF}'
-    + '.f3d-odd{background:rgba(80,130,255,.08);border-color:rgba(120,160,255,.16)}'
-    + '.f3d-odd b{color:#FFE08A}'
-    + '.f3d-odd.nft{background:linear-gradient(90deg,rgba(245,197,66,.22),rgba(60,110,255,.22));border-color:rgba(245,197,66,.55)}'
-    + '.f3d-odd.lose{color:#C9D8CF}'
-    + '.f3d-arcside .f3d-arcnote{background:rgba(80,130,255,.12);border-color:rgba(120,160,255,.4);color:#CFE0FF}'
-    + '.f3d-pz{border-color:rgba(120,160,255,.4);background:rgba(10,16,40,.6);color:#DCE8FF}'
-    + '.f3d-pz.nft{background:linear-gradient(180deg,#3C6BFF,#1B3ACB);border-color:#8FB8FF;color:#fff}'
-    + '.f3d-wallet .fl-wallet{background:rgba(80,130,255,.08);border-color:rgba(120,160,255,.25)}'
-    + '.f3d-wallet #flConnectBtn{background:linear-gradient(180deg,#5B9BFF,#2F5CFF)!important;color:#fff!important}'
-    /* ---------- 5-column rolling prize reels ---------- */
-    + '.f3d-domreel{background:radial-gradient(520px 280px at 50% 25%,#1B2A6B 0%,#070b20 75%)}'
-    + '.f3d-reelbox{display:flex;align-items:center;justify-content:center;gap:8px;width:min(100%,620px);padding:10px;border-radius:20px;background:linear-gradient(180deg,#101A46,#070b20);border:2px solid rgba(120,160,255,.6);box-shadow:0 18px 44px -20px rgba(0,0,0,.9),0 0 24px rgba(70,120,255,.35),inset 0 0 28px rgba(0,0,0,.6)}'
-    + '.f3d-reelstrip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;flex:1 1 auto}'
-    + '.f3d-rcol{height:132px;border-radius:12px;background:linear-gradient(180deg,#1A2358,#0A1030);border:2px solid rgba(120,160,255,.45);overflow:hidden;position:relative;display:grid;place-items:center}'
-    + '.f3d-rcol.spin .f3d-rtile{animation:f3dRoll .14s linear infinite}'
-    + '@keyframes f3dRoll{0%{transform:translateY(-22px);opacity:.15}50%{transform:translateY(0);opacity:1}100%{transform:translateY(22px);opacity:.15}}'
-    + '.f3d-rtile{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-family:var(--display);font-weight:800;font-size:24px;color:#fff;text-align:center;line-height:1}'
-    + '.f3d-rtile small{font-family:var(--body);font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#BFD6FF}'
-    + '.f3d-rtile img{width:82%;height:82%;object-fit:cover;border-radius:9px;border:2px solid rgba(245,197,66,.8);box-shadow:0 6px 14px rgba(0,0,0,.45)}'
-    + '.f3d-rtile.pts{color:#FFE08A;background:radial-gradient(circle at 50% 35%,rgba(245,197,66,.25),rgba(10,16,40,.2))}'
-    + '.f3d-rtile.nft span{font-size:11px;letter-spacing:.08em;color:#FFE08A;text-transform:uppercase}'
-    + '.f3d-rtile.lose{color:#FF9B8A}'
-    + '.f3d-rcol.win{border-color:#F5C542;box-shadow:0 0 0 2px rgba(245,197,66,.6),0 0 26px rgba(245,197,66,.65)}'
-    + '.f3d-reel-lever{color:#8FB8FF}.f3d-reel-lever b{background:linear-gradient(180deg,#8FB8FF,#2F5CFF);box-shadow:0 0 10px rgba(80,130,255,.6)}'
-    + '@media(max-width:640px){.f3d-rcol{height:96px}.f3d-rtile{font-size:18px}.f3d-reelbox{padding:7px;gap:5px}.f3d-reelstrip{gap:4px}.f3d-rtile small{font-size:8px}}'
-    /* ---------- Mystery Box chests ---------- */
-    + '.f3d-dombox{position:absolute;inset:0;display:none;z-index:5;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px;background:radial-gradient(520px 280px at 50% 30%,#1B2A6B 0%,#070b20 78%)}'
-    + '.f3d-dombox.on{display:flex}'
-    + '.f3d-chests{display:flex;gap:16px;align-items:flex-end;justify-content:center;perspective:900px;flex-wrap:nowrap}'
-    + '.f3d-chest{width:150px;height:142px;position:relative;cursor:pointer;transition:transform .25s cubic-bezier(.2,.8,.2,1),opacity .25s,filter .25s;transform-style:preserve-3d}'
-    + '.f3d-chest:hover{transform:translateY(-6px)}'
-    + '.f3d-chest.picked{transform:translateY(-10px) scale(1.05)}'
-    + '.f3d-chest.dim{opacity:.32;filter:grayscale(.6)}'
-    + '.f3d-chest-base{position:absolute;left:0;right:0;bottom:0;height:92px;border-radius:12px;background:linear-gradient(180deg,#7A4BD0,#3A1D78);border:3px solid #F5C542;box-shadow:0 14px 26px -12px rgba(0,0,0,.8),inset 0 0 18px rgba(0,0,0,.35)}'
-    + '.f3d-chest-base::before,.f3d-chest-base::after{content:"";position:absolute;top:0;bottom:0;width:12px;background:linear-gradient(180deg,#FFE08A,#B8862A);opacity:.95}'
-    + '.f3d-chest-base::before{left:22px}.f3d-chest-base::after{right:22px}'
-    + '.f3d-chest-lid{position:absolute;left:-4px;right:-4px;top:0;height:62px;border-radius:14px 14px 6px 6px;background:linear-gradient(180deg,#9A6BE8,#5A2EA8);border:3px solid #F5C542;transform-origin:center bottom;transition:transform .75s cubic-bezier(.2,1.15,.3,1);z-index:2;box-shadow:inset 0 6px 12px rgba(255,255,255,.18)}'
-    + '.f3d-chest-lid::after{content:"";position:absolute;left:50%;top:10px;bottom:8px;width:14px;transform:translateX(-50%);background:linear-gradient(180deg,#FFE08A,#B8862A);border-radius:4px}'
-    + '.f3d-chest.open .f3d-chest-lid{transform:rotateX(-118deg) translateY(-10px)}'
-    + '.f3d-chest-q{position:absolute;left:0;right:0;bottom:18px;text-align:center;font-family:var(--display);font-size:44px;font-weight:900;color:#FFE08A;text-shadow:0 0 18px rgba(245,197,66,.95);z-index:3}'
-    + '.f3d-chest-reward{position:absolute;inset:12px 10px 10px;display:none;align-items:center;justify-content:center;flex-direction:column;gap:4px;z-index:4;text-align:center}'
-    + '.f3d-chest.open .f3d-chest-q{display:none}'
-    + '.f3d-chest.open .f3d-chest-reward{display:flex}'
-    + '.f3d-chest-reward img{width:84px;height:84px;object-fit:cover;border-radius:10px;border:2px solid #F5C542;box-shadow:0 8px 18px rgba(0,0,0,.5)}'
-    + '.f3d-chest-reward b{font-family:var(--display);font-size:26px;color:#FFE08A;text-shadow:0 0 14px rgba(245,197,66,.8)}'
-    + '.f3d-chest-reward small{font-family:var(--body);font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#DCE8FF}'
-    + '.f3d-chest.shake{animation:f3dChestShake .2s linear infinite}'
-    + '@keyframes f3dChestShake{0%{transform:translateX(-3px) rotate(-1.5deg)}50%{transform:translateX(3px) rotate(1.5deg)}100%{transform:translateX(-3px) rotate(-1.5deg)}}'
-    + '.f3d-chest.open.win{filter:drop-shadow(0 0 22px rgba(245,197,66,.85))}'
-    + '.f3d-domhint{font-size:11.5px;color:#BFD6FF;text-align:center;min-height:16px}'
-    + '@media(max-width:640px){.f3d-chests{gap:8px}.f3d-chest{width:98px;height:112px}.f3d-chest-lid{height:48px}.f3d-chest-base{height:72px}.f3d-chest-q{font-size:30px;bottom:12px}.f3d-chest-reward img{width:58px;height:58px}.f3d-chest-reward b{font-size:19px}}'
-    /* ---------- Card Pick neon BELIEF cards ---------- */
-    + '.f3d-dcard{width:140px;height:196px}'
-    + '.f3d-dback{background:radial-gradient(circle at 50% 42%,#1A2A6B 0%,#0A1230 62%,#050817 100%);border:3px solid #5B9BFF;box-shadow:0 18px 34px -16px rgba(0,0,0,.8),inset 0 0 0 4px rgba(91,155,255,.28)}'
-    + '.f3d-dback::before{inset:10px;border-radius:9px;border:1px solid rgba(120,160,255,.5)}'
-    + '.f3d-dback b{width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#5B9BFF,#1B2A8A);border:3px solid #8FB8FF;color:#fff;font-size:34px}'
-    + '.f3d-dback em{position:absolute;bottom:16px;left:0;right:0;text-align:center;font-family:var(--mono);font-size:9px;letter-spacing:.18em;color:#8FB8FF;font-style:normal;font-weight:700}'
-    + '.f3d-dfront{background:linear-gradient(180deg,#1A2A6B,#0A1230);border:3px solid #F5C542;color:#FFF3C4}'
-    + '.f3d-dfront img{width:78%;height:68%;object-fit:cover;border-radius:10px;border:2px solid #F5C542}'
-    + '.f3d-dfront b{font-size:30px}'
-    + '.f3d-dfront.lose{background:linear-gradient(180deg,#2A1A2A,#120A16);border-color:#FF9B8A}'
-    + '.f3d-dcard.picked{filter:drop-shadow(0 0 14px rgba(91,155,255,.85))}'
-    + '@media(max-width:560px){.f3d-dcard{width:98px;height:142px}.f3d-dback b{width:46px;height:46px;font-size:25px}.f3d-dfront b{font-size:22px}}'
-    + '.f3d-res b{color:#FFE08A}.f3d-res span{color:#EAF1FF}'
-    + '.f3d-tool{background:rgba(80,130,255,.14);border-color:rgba(120,160,255,.4);color:#DCE8FF}'
-    /* ---------- Coin Toss: DOM 3D coin (fast, no WebGL dependency) ---------- */
-    + '.f3d-domcoin{position:absolute;inset:0;display:none;z-index:5;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:radial-gradient(520px 300px at 50% 38%,#1B2A6B 0%,#0A1230 66%,#040714 100%);perspective:1200px;overflow:hidden}'
-    + '.f3d-domcoin.on{display:flex}'
-    + '.f3d-coin3d{position:relative;width:min(44vw,190px);height:min(44vw,190px);transform-style:preserve-3d;will-change:transform;transition:none}'
-    + '.f3d-coin-face{position:absolute;inset:0;border-radius:50%;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-family:var(--display);font-weight:900;color:#3B2606;border:5px solid #8A5E18;box-shadow:0 14px 30px -12px rgba(0,0,0,.75),inset 0 0 0 7px rgba(255,246,210,.5),inset 0 0 24px rgba(138,94,24,.5);background:radial-gradient(circle at 34% 28%,#FFF6D2 0%,#F3CE62 34%,#C9962B 68%,#8A5E18 100%)}'
-    + '.f3d-coin-face b{font-size:min(22vw,86px);line-height:1;text-shadow:0 2px 0 rgba(255,246,210,.55)}'
-    + '.f3d-coin-face small{font-family:var(--mono);font-size:clamp(8px,2.2vw,11px);letter-spacing:.18em;font-weight:800;color:rgba(59,38,6,.85)}'
-    + '.f3d-coin-face.back{transform:rotateY(180deg)}'
-    + '.f3d-coin-shadow{width:min(32vw,140px);height:16px;border-radius:50%;background:radial-gradient(ellipse at center,rgba(0,0,0,.55),transparent 70%);margin-top:6px}'
-    + '.f3d-domcoin .f3d-coin-hint{font-size:11.5px;color:#BFD6FF;font-weight:700;letter-spacing:.04em;min-height:15px;text-align:center}'
-    + '.f3d-domcoin.win .f3d-coin3d{filter:drop-shadow(0 0 26px rgba(245,197,66,.9))}'
-    + '.f3d-domcoin.lose .f3d-coin3d{filter:drop-shadow(0 0 18px rgba(255,155,138,.55)) saturate(.8)}'
-    + '@media(max-width:760px){.f3d-coin3d{width:min(46vw,150px);height:min(46vw,150px)}.f3d-coin-face b{font-size:min(23vw,68px)}.f3d-coin-shadow{width:min(34vw,110px);height:12px}}'
-    /* ---------- FULLSCREEN GAME PLAYING SCREEN ---------- */
-    + 'body.f3d-open{overflow:hidden!important;height:100dvh;max-height:100dvh;overscroll-behavior:none}'
-    + 'body.f3d-open .nav,body.f3d-open .ticker,body.f3d-open .bnav,body.f3d-open .foot{display:none!important}'
-    + 'body.f3d-open #view-flip{padding-top:0!important;min-height:100dvh!important}'
-    + '.f3d-game.on{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-em:#2F5CFF;--f-em2:#5B9BFF;--f-txt:#EAF1FF;--f-mut:#8FA3C8;position:fixed!important;inset:0!important;z-index:9999!important;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden!important;display:grid!important;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) auto auto auto auto auto;grid-template-areas:"bar bar" "stage side" "mode side" "hint side" "ctrl side" "msg side" "tools side";column-gap:16px;align-content:stretch;align-items:stretch;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-radius:0;font-family:var(--body)}'
-    + '.f3d-game.on .f3d-bar{grid-area:bar;flex:0 0 auto;margin:0;min-height:34px}'
-    + '.f3d-game.on .f3d-stage{grid-area:stage;align-self:stretch;height:auto!important;min-height:0!important;max-height:none!important;width:100%;overflow:hidden}'
-    + '.f3d-game.on,.f3d-game.on *{box-sizing:border-box}'
-    + '.f3d-game.on .f3d-mode{grid-area:mode;flex:0 0 auto;margin-top:8px}'
-    + '.f3d-game.on .f3d-hint{grid-area:hint;flex:0 0 auto;margin-top:4px;font-size:13px}'
-    + '.f3d-game.on .f3d-hint small{font-size:10.5px}'
-    + '.f3d-game.on .f3d-ctrl{grid-area:ctrl;flex:0 0 auto;margin-top:8px;gap:7px}'
-    + '.f3d-game.on .f3d-msg{grid-area:msg;flex:0 0 auto;margin-top:5px;min-height:14px;font-size:11.5px}'
-    + '.f3d-game.on .f3d-tools{grid-area:tools;flex:0 0 auto;margin-top:5px}'
-    + '.f3d-game.on .f3d-arcside{grid-area:side;align-self:stretch;overflow:auto;min-height:0;padding:12px 12px;border-radius:18px}'
-    + '.f3d-game.on .f3d-go{padding:10px 28px;font-size:13.5px}'
-    + '.f3d-game.on .f3d-mbtn{padding:7px 14px;font-size:12px}'
-    + '.f3d-game.on .f3d-side button{padding:8px 15px;font-size:12px}'
-    + '.f3d-game.on .f3d-wager input{height:34px;padding:5px 6px}'
-    + '.f3d-game.on .f3d-back{padding:6px 12px;font-size:11.5px}'
-    + '.f3d-game.on .f3d-gtitle{font-size:17px}'
-    + '@media(max-width:900px){'
-    + '  .f3d-game.on{display:flex!important;flex-direction:column;align-items:stretch;gap:5px;overflow:hidden!important;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}'
-    + '  .f3d-game.on .f3d-arcside{display:none!important}'
-    + '  .f3d-game.on .f3d-stage{flex:1 1 0;min-height:0!important;height:auto!important;max-height:none!important;align-self:stretch}'
-    + '  .f3d-game.on .f3d-bar,.f3d-game.on .f3d-mode,.f3d-game.on .f3d-hint,.f3d-game.on .f3d-ctrl,.f3d-game.on .f3d-msg,.f3d-game.on .f3d-tools{flex:0 0 auto}'
-    + '  .f3d-game.on .f3d-mode{margin-top:4px;gap:6px}'
-    + '  .f3d-game.on .f3d-mbtn{padding:6px 11px;font-size:11px;min-height:30px}'
-    + '  .f3d-game.on .f3d-hint{font-size:12px;margin-top:2px;min-height:14px}'
-    + '  .f3d-game.on .f3d-ctrl{margin-top:4px;gap:5px;flex-wrap:nowrap;justify-content:center}'
-    + '  .f3d-game.on .f3d-side{gap:5px}'
-    + '  .f3d-game.on .f3d-side button{padding:7px 12px;font-size:11.5px;min-height:32px}'
-    + '  .f3d-game.on .f3d-wager{font-size:11.5px;gap:4px}'
-    + '  .f3d-game.on .f3d-wager .step{width:28px;height:28px;font-size:15px}'
-    + '  .f3d-game.on .f3d-wager input{width:58px!important;height:30px;font-size:13px;padding:3px 4px}'
-    + '  .f3d-game.on .f3d-go{padding:8px 18px;font-size:12px;min-height:34px;flex:0 0 auto}'
-    + '  .f3d-game.on .f3d-msg{margin-top:2px;min-height:12px;font-size:10.5px}'
-    + '  .f3d-game.on .f3d-tools{margin-top:2px;gap:6px}'
-    + '  .f3d-game.on .f3d-tool{width:26px;height:26px;font-size:11px}'
-    + '  .f3d-game.on .f3d-bar{min-height:30px;gap:5px}'
-    + '  .f3d-game.on .f3d-back{padding:5px 9px;font-size:11px;min-height:28px}'
-    + '  .f3d-game.on .f3d-gtitle{font-size:13px}'
-    + '  .f3d-game.on .f3d-gtitle svg{width:17px;height:17px}'
-    + '  .f3d-game.on .f3d-bal{font-size:10px;padding:3px 7px}'
-    + '  .f3d-game.on .f3d-res b{font-size:clamp(22px,7vw,34px)}'
-    + '  .f3d-game.on .f3d-res span{font-size:11px}'
-    + '  .f3d-game.on .f3d-domreel{padding:6px;gap:6px}'
-    + '  .f3d-game.on .f3d-reel-top{gap:4px}.f3d-game.on .f3d-ochip{font-size:8px;padding:3px 6px}'
-    + '  .f3d-game.on .f3d-reelbox{padding:6px;gap:4px;border-radius:14px}'
-    + '  .f3d-game.on .f3d-rcol{height:84px}'
-    + '  .f3d-game.on .f3d-rtile{font-size:16px}'
-    + '  .f3d-game.on .f3d-rtile img{width:88%;height:86%}'
-    + '  .f3d-game.on .f3d-domhint{font-size:10px;min-height:12px}'
-    + '  .f3d-game.on .f3d-chest{width:90px;height:102px}'
-    + '  .f3d-game.on .f3d-chest-lid{height:44px}'
-    + '  .f3d-game.on .f3d-chest-base{height:64px}'
-    + '  .f3d-game.on .f3d-chest-q{font-size:27px;bottom:10px}'
-    + '  .f3d-game.on .f3d-chest-reward img{width:52px;height:52px}'
-    + '  .f3d-game.on .f3d-chest-reward b{font-size:18px}'
-    + '  .f3d-game.on .f3d-dcard{width:88px;height:126px}'
-    + '  .f3d-game.on .f3d-domcards{gap:8px}'
-    + '  .f3d-game.on .f3d-dback b{width:40px;height:40px;font-size:21px}'
-    + '  .f3d-game.on .f3d-dfront b{font-size:20px}'
-    + '  .f3d-game.on .f3d-dfront img{width:76%;height:62%}'
-    + '}'
-    + '@media(max-width:380px){'
-    + '  .f3d-game.on{padding:6px 7px calc(6px + env(safe-area-inset-bottom,0px));gap:4px}'
-    + '  .f3d-game.on .f3d-chest{width:78px;height:92px}.f3d-game.on .f3d-chest-lid{height:40px}.f3d-game.on .f3d-chest-base{height:58px}'
-    + '  .f3d-game.on .f3d-dcard{width:76px;height:110px}'
-    + '  .f3d-game.on .f3d-rcol{height:72px}'
-    + '  .f3d-game.on .f3d-go{padding:7px 14px;font-size:11.5px}'
-    + '}'
-  ;
-  function injectCSS() { if (document.getElementById("f3dStyle")) return; var st = document.createElement("style"); st.id = "f3dStyle"; st.textContent = CSS + CSS2; document.head.appendChild(st); }
   function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function snap(id) { var e = $(id); return e ? (e.textContent || "").trim() : ""; }
 
-  function paintBal() {
-    var b = $("f3dBal"); if (!b) return;
-    if (S.mode === "nft") { b.textContent = "NFT mode"; return; }
-    var bal = $("flAvailable"), avail = $("flEarned"), net = $("flNet");
-    var txt = bal && bal.textContent ? bal.textContent.trim() : "";
-    if (!txt || txt === "—" || txt === "-") txt = net && net.textContent ? net.textContent.trim() : "0";
-    b.textContent = txt + " pts";
+  /* ---------------- sound + vibration (existing BeliefSound system) ---------------- */
+  function soundMuted() {
+    try { return !!(window.BeliefSound && window.BeliefSound.isMuted && window.BeliefSound.isMuted()); } catch (e) { return false; }
+  }
+  function sfx(name) {
+    try { if (window.BeliefSound && typeof window.BeliefSound.play === "function") window.BeliefSound.play(name); } catch (e) {}
+  }
+  function vibrate(ms) {
+    try { if (S.vib && navigator.vibrate) navigator.vibrate(ms || 15); } catch (e) {}
+  }
+  function refreshSoundBtn() {
+    var b = $("f3dSound"); if (!b) return;
+    var off = !S.sound || soundMuted();
+    b.classList.toggle("off", off);
+    b.setAttribute("aria-pressed", off ? "false" : "true");
+    b.title = off ? "Sound off" : "Sound on";
   }
 
+  /* ---------------- styles (BELIEF red/gold festive, video layout) ---------------- */
+  var CSS = `
+#f3d{--f-red:#7A0E1C;--f-red2:#A8122A;--f-gold:#FFD76A;--f-gold2:#FFE9B8;--f-lime:#CFF53A;--f-cream:#FFF4DC;position:relative;margin:0 0 10px;font-family:var(--body),system-ui,sans-serif;color:#FFF4DC}
+#f3d *{box-sizing:border-box}
+.f3d-hide{display:none!important}
+.f3d-panel{position:relative;background:radial-gradient(760px 340px at 50% 0%,#5A0D18 0%,#2A0508 64%,#1E0306 100%);border:1px solid rgba(255,215,106,.32);border-radius:26px;padding:16px 16px 18px;box-shadow:0 24px 60px -28px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.06);overflow:hidden}
+.f3d-panel::before{content:"";position:absolute;inset:-1px;border-radius:26px;pointer-events:none;background:linear-gradient(180deg,rgba(255,215,106,.18),transparent 34%);opacity:.7}
+.f3d-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;position:relative;z-index:2}
+.f3d-brand{display:flex;align-items:center;gap:9px;font-family:var(--display),Georgia,serif;font-weight:800;font-size:17px;letter-spacing:.02em;color:#fff}
+.f3d-brand i{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;overflow:hidden;border:2px solid #FFD76A;box-shadow:0 4px 12px rgba(0,0,0,.4);flex:0 0 auto;font-style:normal}
+.f3d-brand i img{width:100%;height:100%;object-fit:cover;display:block}
+.f3d-brand em{font-style:normal;color:#D6FF3D}
+.f3d-x{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,215,106,.4);background:rgba(255,255,255,.06);color:#FFE9C0;display:grid;place-items:center;cursor:pointer;font-size:15px;line-height:1;text-decoration:none}
+.f3d-x:hover{background:rgba(255,255,255,.14)}
+.f3d-title{text-align:center;margin:6px 0 14px;position:relative;z-index:2}
+.f3d-title h3{margin:0;font-family:var(--display),Georgia,serif;font-weight:800;font-size:clamp(24px,3.4vw,34px);letter-spacing:-.02em;color:#fff}
+.f3d-title h3 em{font-style:normal;color:#D6FF3D}
+.f3d-title p{margin:7px auto 0;max-width:560px;color:#FFD9C0;font-size:13px;line-height:1.5}
+.f3d-title p b{color:#FFE9A8}
+.f3d-gate{display:none;align-items:center;justify-content:center;gap:8px;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:rgba(255,215,106,.12);border:1px solid rgba(255,215,106,.45);color:#FFE9A8;font-weight:700;font-size:12px;position:relative;z-index:3}
+.f3d-gate button{appearance:none;border:0;background:linear-gradient(180deg,#FFE08A,#E8B230);color:#2A1203;border-radius:999px;padding:6px 14px;font-weight:900;font-size:11.5px;cursor:pointer}
+.f3d-wallet{margin:0 0 14px;position:relative;z-index:3}
+.f3d-wallet .fl-wallet{background:rgba(40,5,9,.55);border:1px solid rgba(255,215,106,.25);border-radius:18px;padding:12px 12px;margin:0;display:flex;flex-direction:column;gap:8px;color:#FFF4DC}
+.f3d-wallet .fl-wallet-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.f3d-wallet .fl-wallet-label{color:#FFE9C0;font-family:var(--body);font-weight:700;font-size:12.5px}
+.f3d-wallet .fl-wallet-label::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#D6FF3D;margin-right:7px;vertical-align:middle;box-shadow:0 0 0 3px rgba(214,255,61,.22)}
+.f3d-wallet .fl-wallet-msg{color:#FFD0B0;font-size:11.5px}
+.f3d-wallet .fl-wallet-warn{color:#FFB4A8;font-size:11.5px}
+.f3d-wallet .fl-pill{background:rgba(214,255,61,.16);border:1px solid rgba(214,255,61,.45);color:#E7FFA8;border-radius:999px;padding:6px 12px;font-family:var(--mono);font-size:12px}
+.f3d-wallet #flConnectBtn{background:linear-gradient(180deg,#E4FF6A,#B7E52A)!important;color:#1B2A05!important;border:0!important;border-radius:999px!important;padding:8px 18px!important;font-weight:900!important;box-shadow:0 10px 22px -12px rgba(214,255,61,.9)}
+.f3d-wallet .wallet-row{margin-top:0!important;gap:8px!important}
+.f3d-wallet #flSwitchBtn{background:rgba(255,255,255,.08)!important;border:1px solid rgba(255,215,106,.35)!important;color:#FFE9C0!important;border-radius:999px!important;padding:8px 14px!important;font-weight:700!important}
+.f3d-wallet .wallet-pill{background:rgba(40,5,9,.6)!important;border:1px solid rgba(255,215,106,.3)!important;color:#FFE9C0!important;border-radius:999px!important;padding:6px 12px!important}
+.f3d-wallet .stat-strip{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;background:transparent!important;border:0!important;border-radius:0!important;overflow:visible!important;margin-top:2px!important}
+.f3d-wallet .stat-cell{background:rgba(0,0,0,.28)!important;border:1px solid rgba(255,215,106,.18)!important;border-radius:12px!important;padding:8px 6px!important;text-align:center;min-width:0}
+.f3d-wallet .stat-cell b{display:block;font-family:var(--mono),monospace!important;font-size:14px!important;color:#FFE9B8!important;font-weight:800;line-height:1.1;word-break:break-word}
+.f3d-wallet .stat-cell span{display:block;margin-top:3px!important;font-family:var(--body),sans-serif!important;font-size:8.5px!important;letter-spacing:.02em!important;text-transform:none!important;color:#FFD0B0!important;line-height:1.25}
+.f3d-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;position:relative;z-index:2}
+.f3d-cards-single{grid-template-columns:minmax(0,1fr)}
+.f3d-card{position:relative;display:flex;align-items:center;gap:14px;text-align:left;padding:14px 14px;background:linear-gradient(135deg,rgba(168,18,42,.55),rgba(42,5,8,.96));border:1.5px solid rgba(255,215,106,.4);border-radius:20px;cursor:pointer;color:#FFF4DC;font-family:inherit;box-shadow:0 14px 34px -22px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.07);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease,border-color .2s ease;width:100%}
+.f3d-card:hover{transform:translateY(-3px);border-color:#FFD76A;box-shadow:0 18px 38px -18px rgba(255,180,80,.55)}
+.f3d-card .f3d-ico{flex:0 0 96px;width:96px;height:96px;margin:0;border-radius:18px;display:grid;place-items:center;background:radial-gradient(70px 70px at 50% 45%,#8E1424 0%,#2A0508 82%);border:1px solid rgba(255,215,106,.35);overflow:hidden}
+.f3d-card .f3d-ico svg{width:84px;height:84px;filter:drop-shadow(0 8px 12px rgba(0,0,0,.5))}
+.f3d-card .f3d-cbody{flex:1 1 auto;min-width:0}
+.f3d-card h4{margin:0 0 3px;padding-right:74px;font-family:var(--display),Georgia,serif;font-weight:800;font-size:19px;color:#fff}
+.f3d-card p{margin:0 0 9px;font-size:11.5px;color:#FFD9C0;line-height:1.45}
+.f3d-card .f3d-play{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(180deg,#E4FF6A,#B7E52A);color:#1B2A05;border-radius:999px;padding:6px 14px;font-size:11.5px;font-weight:900}
+.f3d-card .f3d-play svg{width:11px;height:11px}
+.f3d-card .f3d-tag{position:absolute;top:10px;right:12px;font-family:var(--mono),monospace;font-size:8.5px;letter-spacing:.12em;text-transform:uppercase;color:#FFE9A8;background:rgba(255,215,106,.14);border:1px solid rgba(255,215,106,.38);border-radius:999px;padding:2px 8px}
+.f3d-prizes{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:7px;margin-top:14px;position:relative;z-index:3}
+.f3d-prizes-t{width:100%;text-align:center;font-family:var(--body);font-size:10.5px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#FFD0B0;margin-bottom:2px}
+.f3d-pz{display:inline-flex;flex-direction:column;align-items:center;gap:1px;padding:5px 11px;border-radius:999px;border:1px solid rgba(255,215,106,.35);background:rgba(0,0,0,.28);color:#FFE9A8;font-family:var(--body);font-weight:800;font-size:11.5px;white-space:nowrap}
+.f3d-pz small{font-weight:600;font-size:9.5px;color:#FFD0B0;letter-spacing:0}
+.f3d-pz.nft{background:linear-gradient(180deg,#A8122A,#6B0C18);border-color:#FFD76A;color:#fff}
+.f3d-pz.nft small{color:#FFE0C8}
+.f3d-pz.lose{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.16);color:#E8C8BC}
+.f3d-history{margin-top:16px;position:relative;z-index:3}
+.f3d-history h5{margin:0 0 8px;font-family:var(--display),Georgia,serif;font-size:16px;color:#fff;display:flex;align-items:center;gap:8px}
+.f3d-history h5::before{content:"";width:8px;height:8px;border-radius:50%;background:#FFD76A;box-shadow:0 0 10px #FFD76A}
+.f3d-history #flHistory{display:grid;gap:8px}
+.f3d-history .flip-row{display:flex;justify-content:space-between;gap:12px;align-items:center;border:1px solid rgba(255,215,106,.18);border-radius:12px;background:rgba(0,0,0,.25);padding:9px 11px;font-size:12px;color:#FFF4DC}
+.f3d-history .flip-row b.win{color:#D6FF3D}
+.f3d-history .flip-row b.lose{color:#FFB4A8}
+.f3d-history .flip-row small{display:block;color:#FFD0B0;font-family:var(--mono),monospace;font-size:10px;letter-spacing:.03em;margin-top:2px}
+.f3d-history .token-empty{color:#FFD0B0;font-size:12px}
+
+/* ---------- fullscreen Spin Quest overlay ---------- */
+.f3d-game{display:none}
+.f3d-game.on{display:flex;position:fixed;inset:0;z-index:9999;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden;justify-content:center;align-items:stretch;color:#FFF4DC;font-family:var(--body),system-ui,sans-serif;background:radial-gradient(130% 72% at 50% 0%,#981628 0%,#5A0B16 40%,#2A0508 74%,#1A0305 100%)}
+.f3d-game.on *{box-sizing:border-box}
+.f3d-deco{position:absolute;inset:0;pointer-events:none;background:
+  radial-gradient(260px 180px at 7% 16%,rgba(255,196,90,.20),transparent 70%),
+  radial-gradient(260px 180px at 93% 20%,rgba(255,196,90,.18),transparent 70%),
+  radial-gradient(420px 280px at 50% 112%,rgba(255,130,60,.24),transparent 70%),
+  repeating-linear-gradient(45deg,rgba(255,215,106,.045) 0 2px,transparent 2px 22px),
+  repeating-linear-gradient(-45deg,rgba(255,215,106,.045) 0 2px,transparent 2px 22px)}
+.f3d-deco::before{content:"";position:absolute;left:0;right:0;top:0;height:120px;background:radial-gradient(60% 100% at 50% 0%,rgba(255,215,106,.20),transparent 76%)}
+.f3d-deco::after{content:"";position:absolute;left:0;right:0;bottom:0;height:150px;background:linear-gradient(180deg,transparent,rgba(10,1,3,.55))}
+.f3d-shell{position:relative;z-index:2;display:flex;flex-direction:column;width:100%;max-width:540px;height:100%;padding:calc(8px + env(safe-area-inset-top,0px)) 14px calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
+.f3d-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;padding-top:2px}
+.f3d-round{appearance:none;width:36px;height:36px;border-radius:50%;border:1.5px solid rgba(255,215,106,.55);background:linear-gradient(180deg,rgba(120,20,32,.92),rgba(60,8,14,.92));color:#FFF0C8;display:grid;place-items:center;cursor:pointer;font-size:16px;font-weight:800;box-shadow:0 4px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.12);flex:0 0 auto;line-height:1;padding:0;font-family:inherit}
+.f3d-round:hover{filter:brightness(1.15)}
+.f3d-round.off{opacity:.45}
+.f3d-round svg{width:16px;height:16px;display:block}
+.f3d-topbtns{display:flex;gap:6px;flex:0 0 auto}
+.f3d-brandmid{flex:1 1 auto;min-width:0;text-align:center;line-height:1}
+.f3d-script{display:inline-flex;align-items:center;gap:5px;color:#FFE3A0;font-family:var(--display),Georgia,serif;font-style:italic;font-weight:700;font-size:12.5px;letter-spacing:.08em}
+.f3d-script img{width:18px;height:18px;border-radius:50%;border:1.5px solid #FFD76A;object-fit:cover;display:block}
+.f3d-h1{font-family:var(--display),"Arial Black",sans-serif;font-weight:900;font-size:clamp(25px,7vw,33px);letter-spacing:-.01em;color:#D6FF3D;text-shadow:0 2px 0 #6B8E0A,0 0 18px rgba(214,255,61,.45),0 4px 10px rgba(0,0,0,.5);margin-top:1px;white-space:nowrap}
+.f3d-ends{font-size:10.5px;color:#FFD9A8;margin-top:3px;letter-spacing:.02em;font-weight:600}
+.f3d-ends b{font-family:var(--mono),monospace;color:#FFE9B8}
+.f3d-balcard{flex:0 0 auto;background:linear-gradient(180deg,rgba(98,15,26,.95),rgba(56,7,13,.95));border:1px solid rgba(255,215,106,.3);border-radius:18px;padding:9px 12px 8px;box-shadow:0 10px 24px -12px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.07);position:relative}
+.f3d-balrow{display:flex;align-items:center;gap:8px}
+.f3d-coin{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#FFF1B8,#FFD257 45%,#D38B1E 100%);border:2px solid #FFF3C8;box-shadow:0 2px 6px rgba(0,0,0,.4),inset 0 0 0 2px rgba(126,74,8,.5);flex:0 0 auto}
+.f3d-coin b{font-family:var(--display),Georgia,serif;font-size:14px;font-weight:900;color:#6B2A06;line-height:1}
+.f3d-coin.sm{width:16px;height:16px;border-width:1.5px}
+.f3d-coin.sm b{font-size:9px}
+.f3d-balnum{font-family:var(--mono),monospace;font-size:clamp(20px,6vw,26px);font-weight:800;color:#FFF6E0;letter-spacing:-.02em;line-height:1}
+.f3d-collect{margin-left:auto;border-radius:999px;padding:7px 16px;font-weight:800;font-size:11.5px;color:#FFE9C0;background:rgba(255,255,255,.08);border:1px solid rgba(255,215,106,.22);opacity:.65;cursor:default;font-family:inherit}
+.f3d-progrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:10.5px;color:#FFD9B8;font-weight:600}
+.f3d-progrow b{color:#FFF3D0}
+.f3d-goal{display:inline-flex;align-items:center;gap:4px;padding:1px 7px 1px 2px;border-radius:999px;background:rgba(255,215,106,.14);border:1px solid rgba(255,215,106,.35);font-family:var(--mono),monospace;font-size:10px;color:#FFE9B8;white-space:nowrap}
+.f3d-prog{height:9px;border-radius:999px;background:rgba(0,0,0,.38);border:1px solid rgba(255,215,106,.22);overflow:hidden;margin-top:5px;box-shadow:inset 0 1px 3px rgba(0,0,0,.5)}
+.f3d-prog i{display:block;height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#FF9A3D,#FFD257 55%,#FFF1B8);box-shadow:0 0 10px rgba(255,210,87,.7);transition:width .5s ease}
+.f3d-balmeta{display:flex;justify-content:space-between;margin-top:4px;font-size:9.5px;color:#E8BFA8;letter-spacing:.03em;text-transform:uppercase;font-weight:700}
+.f3d-balmeta b{color:#FFE9B8}
+.f3d-modes{flex:0 0 auto;display:flex;justify-content:center;gap:8px}
+.f3d-mbtn{appearance:none;border:1.5px solid rgba(255,215,106,.35);background:rgba(40,5,9,.6);color:#FFD9B8;border-radius:999px;padding:6px 18px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-height:32px;transition:all .18s ease}
+.f3d-mbtn svg{width:13px;height:13px}
+.f3d-mbtn.on{background:linear-gradient(180deg,#FFE08A,#F0B63A);border-color:#FFF3C8;color:#4A1A06;box-shadow:0 6px 16px -8px rgba(255,210,87,.85)}
+.f3d-mbtn:disabled{opacity:.55;cursor:default}
+.f3d-gate-w{margin:0;padding:6px 10px;font-size:11px;flex:0 0 auto}
+.f3d-gate-w button{padding:4px 11px;font-size:10.5px}
+.f3d-wheelwrap{flex:1 1 0;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+.f3d-wheel{position:relative;height:min(100%,92vw,430px);aspect-ratio:1;width:auto;max-width:100%;flex:0 0 auto}
+.f3d-wheel-inner{position:absolute;inset:0;filter:drop-shadow(0 14px 24px rgba(0,0,0,.55))}
+.f3d-wheel-inner svg{display:block;width:100%;height:100%;overflow:visible}
+.f3d-wheel-glow{position:absolute;inset:-6%;border-radius:50%;background:radial-gradient(circle,rgba(255,215,106,.24) 0%,rgba(255,150,60,.08) 48%,transparent 68%);z-index:-1;pointer-events:none;animation:f3dGlow 3.2s ease-in-out infinite}
+@keyframes f3dGlow{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.04)}}
+.f3d-pointer{position:absolute;left:50%;top:-3%;width:14%;height:19%;transform:translateX(-50%);z-index:6;pointer-events:none;filter:drop-shadow(0 4px 6px rgba(0,0,0,.55))}
+.f3d-pointer svg{width:100%;height:100%;display:block}
+.f3d-bulb{animation:f3dBulb 1.2s ease-in-out infinite}
+@keyframes f3dBulb{0%,100%{opacity:.5}50%{opacity:1}}
+.f3d-hubring{animation:f3dHub 2.4s ease-in-out infinite}
+@keyframes f3dHub{0%,100%{opacity:.55}50%{opacity:1}}
+.f3d-actions{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:5px}
+.f3d-wagerrow{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;font-weight:700;color:#FFE3C4}
+.f3d-wagerlbl{color:#FFD0A8;text-transform:uppercase;letter-spacing:.08em;font-size:10px}
+.f3d-step{appearance:none;width:28px;height:28px;border-radius:50%;border:1.5px solid rgba(255,215,106,.5);background:rgba(40,5,9,.7);color:#FFE08A;font-size:16px;font-weight:900;cursor:pointer;line-height:1;padding:0;font-family:inherit}
+.f3d-step:disabled{opacity:.5}
+.f3d-wagerrow #flAmount{width:62px;height:28px;text-align:center;background:#3A060C;border:1.5px solid rgba(255,215,106,.45);border-radius:9px;color:#FFF4DC;font-family:var(--mono),monospace;font-size:13px;font-weight:700;padding:2px 4px;-moz-appearance:textfield}
+.f3d-wagerrow #flAmount::-webkit-outer-spin-button,.f3d-wagerrow #flAmount::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.f3d-ptsunit{color:#FFD0A8;font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+.f3d-nftrow{display:none;align-items:center;justify-content:center;width:100%;max-width:420px;min-height:28px}
+.f3d-nftrow.on{display:flex}
+.f3d-nftrow #flOwnedList{display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;max-width:100%;padding:1px 2px;scrollbar-width:none;list-style:none;margin:0}
+.f3d-nftrow #flOwnedList::-webkit-scrollbar{display:none}
+.f3d-nftrow #flOwnedList .token-empty{font-size:10.5px;color:#FFD0A8;white-space:nowrap;padding:4px 8px}
+.f3d-nftrow #flOwnedList .token-pick{flex:0 0 auto;border:1.5px solid rgba(255,215,106,.35);background:rgba(40,5,9,.65);color:#FFE9C0;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-family:inherit}
+.f3d-nftrow #flOwnedList .token-pick i{width:6px;height:6px;border-radius:50%;background:#FFD76A;display:inline-block}
+.f3d-nftrow #flOwnedList .token-pick.sel{background:linear-gradient(180deg,#FFE08A,#F0B63A);border-color:#FFF3C8;color:#4A1A06;box-shadow:0 4px 12px -6px rgba(255,210,87,.8)}
+.f3d-nftrow #flOwnedList .token-pick.sel i{background:#4A1A06}
+.f3d-nftrow #flOwnedCount{display:none}
+.f3d-spinbtn{position:relative;appearance:none;border:0;border-radius:999px;padding:10px 60px;min-width:190px;min-height:52px;font-family:var(--display),"Arial Black",sans-serif;font-weight:900;font-size:26px;letter-spacing:.04em;color:#1B2A05;background:linear-gradient(180deg,#E4FF6A 0%,#CFF53A 45%,#A8DC1C 100%);box-shadow:0 6px 0 #6E8E10,0 14px 24px -8px rgba(0,0,0,.7),inset 0 2px 0 rgba(255,255,255,.65),0 0 0 3px #FFD76A;cursor:pointer;text-transform:uppercase;transition:transform .08s ease,filter .15s ease;line-height:1}
+.f3d-spinbtn:hover{filter:brightness(1.05)}
+.f3d-spinbtn:active{transform:translateY(3px);box-shadow:0 3px 0 #6E8E10,0 8px 16px -8px rgba(0,0,0,.7),inset 0 2px 0 rgba(255,255,255,.6),0 0 0 3px #FFD76A}
+.f3d-spinbtn:disabled{filter:grayscale(.25) brightness(.9);cursor:default}
+.f3d-spinbtn.busy span{animation:f3dSpinPulse .7s ease-in-out infinite}
+@keyframes f3dSpinPulse{0%,100%{opacity:.55}50%{opacity:1}}
+.f3d-msg{flex:0 0 auto;min-height:15px;text-align:center;font-size:11.5px;font-weight:600;color:#FFD9B8}
+.f3d-msg.ok{color:#DFFFA8}
+.f3d-msg.err{color:#FFB4A8}
+.f3d-foot{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:1px;text-align:center;font-size:9.5px;color:#E0B7A0;letter-spacing:.02em;padding-top:1px}
+.f3d-foot b{color:#FFE9B8}
+.f3d-pop{position:absolute;inset:0;z-index:30;display:none;align-items:center;justify-content:center;padding:22px;background:rgba(20,2,5,.72);backdrop-filter:blur(3px)}
+.f3d-pop.on{display:flex;animation:f3dFade .2s ease}
+@keyframes f3dFade{0%{opacity:0}100%{opacity:1}}
+.f3d-pop-card{width:100%;max-width:320px;background:linear-gradient(180deg,#7A0F1C 0%,#3A070D 100%);border:2px solid #FFD76A;border-radius:22px;padding:18px 18px 16px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.12),0 0 0 5px rgba(255,215,106,.14);animation:f3dPop .32s cubic-bezier(.2,1.35,.4,1);position:relative}
+@keyframes f3dPop{0%{transform:scale(.7) translateY(12px);opacity:0}100%{transform:scale(1) translateY(0);opacity:1}}
+.f3d-pop-badge{display:inline-block;font-size:9px;font-weight:900;letter-spacing:.16em;text-transform:uppercase;color:#4A1A06;background:linear-gradient(180deg,#FFE9B8,#FFD257);border-radius:999px;padding:4px 12px;margin-bottom:8px}
+.f3d-pop-badge.lose{background:linear-gradient(180deg,#FFB4A8,#E06A5A);color:#3A0606}
+.f3d-pop-title{margin:0 0 10px;font-family:var(--display),Georgia,serif;font-weight:800;font-size:21px;color:#FFF4DC;line-height:1.15}
+.f3d-pop-art img{width:150px;height:150px;object-fit:cover;border-radius:14px;border:3px solid #FFD76A;box-shadow:0 10px 26px rgba(0,0,0,.5);display:block;margin:0 auto}
+.f3d-pop-artname{display:block;margin-top:7px;font-family:var(--mono),monospace;font-size:12px;font-weight:800;color:#FFE9B8;letter-spacing:.04em}
+.f3d-pop-pts{display:flex;align-items:center;justify-content:center;gap:10px;margin:4px 0 8px}
+.f3d-pop-pts .f3d-coinbig{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,#FFF1B8,#FFD257 45%,#D38B1E 100%);border:3px solid #FFF3C8;font-family:var(--display),Georgia,serif;font-size:28px;font-weight:900;color:#6B2A06;box-shadow:0 6px 14px rgba(0,0,0,.45)}
+.f3d-pop-pts b{font-family:var(--display),"Arial Black",sans-serif;font-size:48px;font-weight:900;color:#D6FF3D;text-shadow:0 2px 0 #6B8E0A,0 0 18px rgba(214,255,61,.4)}
+.f3d-pop-lose{font-size:44px;line-height:1;color:#FFB4A8;margin:4px 0 8px;font-weight:900}
+.f3d-pop-sub{margin:0 0 14px;font-size:12px;line-height:1.45;color:#FFE0C8;font-weight:600}
+.f3d-pop-btns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.f3d-pop-btn{appearance:none;border:0;border-radius:999px;padding:10px 22px;font-family:inherit;font-weight:900;font-size:12.5px;cursor:pointer;background:linear-gradient(180deg,#E4FF6A,#B7E52A);color:#1B2A05;box-shadow:0 5px 0 #6E8E10,0 10px 18px -8px rgba(0,0,0,.6)}
+.f3d-pop-btn.ghost{background:rgba(255,255,255,.08);color:#FFE9C0;border:1.5px solid rgba(255,215,106,.45);box-shadow:none}
+.f3d-help-card{text-align:left;max-width:360px}
+.f3d-help-card .f3d-pop-title{text-align:left}
+.f3d-helplist{margin:0 0 14px;padding-left:18px;font-size:12px;line-height:1.5;color:#FFE6D2}
+.f3d-helplist li{margin-bottom:7px}
+.f3d-helplist b{color:#FFE9A8}
+body.f3d-open{overflow:hidden!important;height:100dvh;max-height:100dvh;overscroll-behavior:none}
+body.f3d-open .nav,body.f3d-open .ticker,body.f3d-open .bnav,body.f3d-open .foot{display:none!important}
+body.f3d-open #view-flip{padding-top:0!important;min-height:100dvh!important}
+body.f3d-open #beliefPopup{display:none!important}
+@media(max-height:700px){
+  .f3d-shell{gap:4px;padding-top:calc(5px + env(safe-area-inset-top,0px));padding-bottom:calc(5px + env(safe-area-inset-bottom,0px))}
+  .f3d-top .f3d-round{width:32px;height:32px}
+  .f3d-h1{font-size:23px}
+  .f3d-balcard{padding:7px 10px 6px}
+  .f3d-balnum{font-size:19px}
+  .f3d-spinbtn{min-height:46px;padding:8px 52px;font-size:23px}
+  .f3d-actions{gap:4px}
+  .f3d-wheelwrap{padding:1px 0}
+}
+@media(max-width:380px){
+  .f3d-shell{padding-left:10px;padding-right:10px}
+  .f3d-card .f3d-ico{flex-basis:76px;width:76px;height:76px}
+  .f3d-card .f3d-ico svg{width:68px;height:68px}
+  .f3d-spinbtn{min-width:170px;padding:9px 46px;font-size:23px}
+  .f3d-mbtn{padding:6px 14px;font-size:11.5px}
+}
+@media(min-width:900px){
+  .f3d-shell{max-width:520px}
+  .f3d-card .f3d-ico{flex-basis:110px;width:110px;height:110px}
+  .f3d-card .f3d-ico svg{width:96px;height:96px}
+}
+`;
+
+  function injectCSS() {
+    if (document.getElementById("f3dStyle")) return;
+    var st = document.createElement("style");
+    st.id = "f3dStyle";
+    st.textContent = CSS;
+    document.head.appendChild(st);
+  }
+
+  /* ---------------- wheel model ---------------- */
+  function segmentsFor(mode) {
+    if (mode === "nft") {
+      return [
+        { t: "nft", art: 1 }, { t: "pts", v: 3 }, { t: "nft", art: 2 }, { t: "lose" },
+        { t: "nft", art: 3 }, { t: "pts", v: 6 }, { t: "nft", art: 4 }, { t: "pts", v: 9 },
+        { t: "nft", art: 5 }, { t: "lose" }, { t: "nft", art: 6 }, { t: "pts", v: 12 },
+        { t: "nft", art: 7 }, { t: "pts", v: 15 }, { t: "nft", art: 8 }, { t: "lose" }
+      ];
+    }
+    return [
+      { t: "pts", v: 3 }, { t: "lose" }, { t: "pts", v: 6 }, { t: "pts", v: 9 },
+      { t: "pts", v: 12 }, { t: "lose" }, { t: "pts", v: 15 }, { t: "pts", v: 3 },
+      { t: "pts", v: 6 }, { t: "pts", v: 9 }, { t: "pts", v: 12 }, { t: "pts", v: 15 },
+      { t: "pts", v: 3 }, { t: "pts", v: 6 }, { t: "pts", v: 9 }, { t: "pts", v: 12 }
+    ];
+  }
+  function segColors(i, s) {
+    if (s.t === "lose") return { fill: "#4A0810", text: "#FFD9C9", op: 0.9 };
+    if (i % 2 === 0) return { fill: "#A8122A", text: "#FFF6E0", op: 0.9 };
+    return { fill: "#FFE6D8", text: "#7A0E1C", op: 0.86 };
+  }
+  function segLabel(s, col) {
+    if (s.t === "pts") {
+      return '<text x="200" y="69" text-anchor="middle" dominant-baseline="middle" font-size="25" font-weight="900" fill="' + col.text + '" font-family="Arial Black, Segoe UI, sans-serif" letter-spacing="-.6">+' + s.v + '</text>'
+        + '<g><circle cx="200" cy="100" r="12.5" fill="#1E8A45" stroke="#FFD76A" stroke-width="2.4"/><text x="200" y="101" text-anchor="middle" dominant-baseline="middle" font-size="14" font-weight="900" fill="#FFF4DC" font-family="Georgia, serif">B</text></g>';
+    }
+    if (s.t === "lose") {
+      return '<text x="200" y="70" text-anchor="middle" dominant-baseline="middle" font-size="17" font-weight="900" fill="#FFC7B0" font-family="Arial Black, Segoe UI, sans-serif" letter-spacing=".2">LOSE</text>'
+        + '<text x="200" y="88" text-anchor="middle" dominant-baseline="middle" font-size="6.8" font-weight="800" fill="#E8A090" font-family="Arial, sans-serif" letter-spacing=".9">TREASURY</text>'
+        + '<g><circle cx="200" cy="111" r="10" fill="rgba(0,0,0,.25)" stroke="#FF9B8A" stroke-width="1.8"/><path d="M195.5 106.5l9 9M204.5 106.5l-9 9" stroke="#FFC7B0" stroke-width="2.4" stroke-linecap="round"/></g>';
+    }
+    // NFT artwork tile
+    return '<rect x="178" y="57" width="44" height="44" rx="8" fill="#2A0508" stroke="#FFD76A" stroke-width="2.2"/>'
+      + '<image href="' + ART[s.art - 1] + '" x="180.6" y="59.6" width="38.8" height="38.8" preserveAspectRatio="xMidYMid slice"/>'
+      + '<text x="200" y="116" text-anchor="middle" dominant-baseline="middle" font-size="10.5" font-weight="900" fill="#FFE9A8" font-family="Arial, sans-serif" letter-spacing=".8">NFT</text>';
+  }
+  function wheelSvg() {
+    var segs = segmentsFor(S.mode);
+    S.segments = segs;
+    var wedges = "", labels = "", bulbs = "";
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      var mid = i * SEG_DEG;
+      var a0 = (-90 - SEG_DEG / 2 + mid) * Math.PI / 180;
+      var a1 = (-90 + SEG_DEG / 2 + mid) * Math.PI / 180;
+      var x0 = CX + Math.cos(a0) * FACE_R, y0 = CY + Math.sin(a0) * FACE_R;
+      var x1 = CX + Math.cos(a1) * FACE_R, y1 = CY + Math.sin(a1) * FACE_R;
+      var d = "M" + CX + " " + CY + " L" + x0.toFixed(2) + " " + y0.toFixed(2) + " A" + FACE_R + " " + FACE_R + " 0 0 1 " + x1.toFixed(2) + " " + y1.toFixed(2) + " Z";
+      var col = segColors(i, s);
+      wedges += '<path class="f3d-seg f3d-seg-' + s.t + '" data-seg="' + i + '" d="' + d + '" fill="' + col.fill + '" fill-opacity="' + col.op + '" stroke="#FFD76A" stroke-width="1.6"/>';
+      labels += '<g class="f3d-lbl" data-seg="' + i + '" transform="rotate(' + mid + ' 200 200)">' + segLabel(s, col) + '</g>';
+    }
+    for (var j = 0; j < 24; j++) {
+      var ang = (-90 + j * 15) * Math.PI / 180;
+      var bx = (CX + Math.cos(ang) * 188.5).toFixed(2), by = (CY + Math.sin(ang) * 188.5).toFixed(2);
+      bulbs += '<circle class="f3d-bulb" cx="' + bx + '" cy="' + by + '" r="4.4" fill="url(#f3dBulb)" style="animation-delay:' + ((j % 4) * 0.28).toFixed(2) + 's"/>';
+    }
+    return ''
+      + '<svg viewBox="0 0 400 400" role="img" aria-label="BELIEF Spin Quest prize wheel" xmlns="http://www.w3.org/2000/svg">'
+      + '  <defs>'
+      + '    <radialGradient id="f3dRimGrad" cx="35%" cy="25%" r="82%"><stop offset="0" stop-color="#FFF3C4"/><stop offset=".34" stop-color="#FFD257"/><stop offset=".7" stop-color="#D38B1E"/><stop offset="1" stop-color="#7E4A08"/></radialGradient>'
+      + '    <radialGradient id="f3dBulb" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#FFE9A8"/><stop offset="1" stop-color="#FFB43A"/></radialGradient>'
+      + '    <radialGradient id="f3dHubGrad" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#FFE9A8"/><stop offset=".45" stop-color="#F0B63A"/><stop offset="1" stop-color="#8A4E0A"/></radialGradient>'
+      + '    <pattern id="f3dPat" width="56" height="56" patternUnits="userSpaceOnUse" patternTransform="rotate(18)">'
+      + '      <image href="img-1.jpeg" x="5" y="6" width="25" height="25" opacity=".42"/>'
+      + '      <text x="34" y="22" font-size="7.5" font-weight="900" font-family="Arial, sans-serif" letter-spacing="1" fill="#FFE7A8" opacity=".42">BELIEF</text>'
+      + '      <text x="34" y="33" font-size="6" font-weight="700" font-family="Arial, sans-serif" letter-spacing=".8" fill="#FFE7A8" opacity=".28">SPIN</text>'
+      + '    </pattern>'
+      + '    <clipPath id="f3dFaceClip"><circle cx="200" cy="200" r="178"/></clipPath>'
+      + '    <clipPath id="f3dHubClip"><circle cx="200" cy="200" r="46"/></clipPath>'
+      + '  </defs>'
+      // static outer rim + bulbs
+      + '  <circle cx="200" cy="200" r="197" fill="url(#f3dRimGrad)" stroke="#6E3A06" stroke-width="2"/>'
+      + '  <circle cx="200" cy="200" r="180" fill="#3A060B"/>'
+      + bulbs
+      + '  <circle cx="200" cy="200" r="178" fill="#6E0C18" stroke="#FFE08A" stroke-width="2.5"/>'
+      // rotating face: watermark + wedges + labels
+      + '  <g id="f3dRotor" transform="rotate(' + (S.angle || 0) + ' 200 200)" clip-path="url(#f3dFaceClip)">'
+      + '    <circle cx="200" cy="200" r="178" fill="#7A0E1C"/>'
+      + '    <circle cx="200" cy="200" r="178" fill="url(#f3dPat)"/>'
+      + '    <g id="f3dSegs">' + wedges + '</g>'
+      + '    <g id="f3dLbls">' + labels + '</g>'
+      + '    <circle cx="200" cy="200" r="177" fill="none" stroke="#FFD76A" stroke-width="2" opacity=".7"/>'
+      + '  </g>'
+      // static hub with BELIEF logo
+      + '  <g id="f3dHub">'
+      + '    <circle class="f3d-hubring" cx="200" cy="200" r="64" fill="none" stroke="#FFD76A" stroke-width="3"/>'
+      + '    <circle cx="200" cy="200" r="60" fill="url(#f3dHubGrad)" stroke="#FFE9A8" stroke-width="3"/>'
+      + '    <circle cx="200" cy="200" r="53" fill="#6E0C18" stroke="#B9781A" stroke-width="3"/>'
+      + '    <image href="img-1.jpeg" x="154" y="154" width="92" height="92" preserveAspectRatio="xMidYMid slice" clip-path="url(#f3dHubClip)"/>'
+      + '    <circle cx="200" cy="200" r="46" fill="none" stroke="#FFD76A" stroke-width="3"/>'
+      + '  </g>'
+      + '</svg>';
+  }
+  function miniWheelSvg() {
+    var cols = ["#A8122A", "#FFE6D8"], paths = "";
+    for (var i = 0; i < 8; i++) {
+      var a0 = (-90 - 22.5 + i * 45) * Math.PI / 180, a1 = (-90 + 22.5 + i * 45) * Math.PI / 180;
+      var x0 = 60 + Math.cos(a0) * 46, y0 = 60 + Math.sin(a0) * 46;
+      var x1 = 60 + Math.cos(a1) * 46, y1 = 60 + Math.sin(a1) * 46;
+      paths += '<path d="M60 60 L' + x0.toFixed(1) + ' ' + y0.toFixed(1) + ' A46 46 0 0 1 ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' Z" fill="' + cols[i % 2] + '" stroke="#FFD76A" stroke-width="1.5"/>';
+    }
+    return '<svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="56" fill="#FFD257" stroke="#FFF1B8" stroke-width="2"/>' + paths
+      + '<circle cx="60" cy="60" r="15" fill="#7A0E1C" stroke="#FFD76A" stroke-width="3"/><image href="img-1.jpeg" x="48" y="48" width="24" height="24" preserveAspectRatio="xMidYMid slice"/></svg>';
+  }
+  function renderRotor() {
+    var r = $("f3dRotor");
+    if (r) r.setAttribute("transform", "rotate(" + (S.angle || 0) + " 200 200)");
+  }
+
+  /* ---------------- helpers ---------------- */
   function walletConnected() {
     try {
       var a = window.BeliefWallet && window.BeliefWallet.getAccount && window.BeliefWallet.getAccount();
@@ -437,327 +414,414 @@
     return false;
   }
   function gateNote(show) {
-    var el = document.getElementById("f3dGate");
-    if (!el) return;
-    el.style.display = show ? "flex" : "none";
-    if (show) { var b = document.getElementById("f3dGateBtn"); if (b) { var c = document.getElementById("flConnectBtn"); b.onclick = function () { if (c) c.click(); }; } }
-  }
-  function msg(t, c) { var m = $("f3dMsg"); if (m) { m.className = "f3d-msg" + (c ? " " + c : ""); m.textContent = t || ""; } }
-  function busy(b) { S.busy = b; var g = $("f3dGo"); if (g) g.disabled = !!b; document.querySelectorAll(".f3d-side button,.f3d-mbtn").forEach(function (x) { x.disabled = !!b; }); }
-
-  /* ---------------- Three ---------------- */
-  function ensureThree() {
-    if (THREE) return Promise.resolve(THREE);
-    if (loading) return loading;
-    loading = import(THREE_URL).then(function (m) { THREE = m; return m; }).catch(function (e) { loading = null; throw e; });
-    return loading;
-  }
-  function canvasTex(w, h, draw) { var c = document.createElement("canvas"); c.width = w; c.height = h; var g = c.getContext("2d"); draw(g, w, h); var t = new THREE.CanvasTexture(c); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t; }
-  function goldFaceTex(side) {
-    return canvasTex(512, 512, function (g, w, h) {
-      var gr = g.createRadialGradient(w * 0.35, h * 0.3, 20, w / 2, h / 2, w * 0.62);
-      gr.addColorStop(0, "#FFF6D2"); gr.addColorStop(0.35, "#F3CE62"); gr.addColorStop(0.7, "#C9962B"); gr.addColorStop(1, "#8A5E18");
-      g.fillStyle = gr; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = "rgba(90,58,10,.8)"; g.lineWidth = 12; g.beginPath(); g.arc(w / 2, h / 2, w * 0.44, 0, Math.PI * 2); g.stroke();
-      g.strokeStyle = "rgba(255,246,210,.7)"; g.lineWidth = 4; g.beginPath(); g.arc(w / 2, h / 2, w * 0.39, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = "#3B2606"; g.textAlign = "center"; g.textBaseline = "middle";
-      g.font = "700 220px Georgia, 'Times New Roman', serif"; g.fillText("B", w / 2, h / 2 + 6);
-      g.font = "700 34px Arial, sans-serif"; g.fillStyle = "rgba(59,38,6,.9)"; g.fillText(side === "heads" ? "HEADS" : "TAILS", w / 2, h * 0.81);
-      g.font = "600 22px Arial, sans-serif"; g.fillStyle = "rgba(59,38,6,.65)"; g.fillText("BELIEF", w / 2, h * 0.16);
+    ["f3dGate", "f3dGateW"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.style.display = show ? "flex" : "none";
     });
   }
-  function wheelTex(weights) {
-    var labels = ["Lose", "NFT", "+3", "+6", "+9", "+12", "+15"];
-    var cols = ["#0B1F17", "#F5C542", "#12B76A", "#0C3A2A", "#12B76A", "#0C3A2A", "#0B1F17"];
-    return canvasTex(1024, 1024, function (g, w, h) {
-      var cx = w / 2, cy = h / 2, r = w / 2, a = -Math.PI / 2;
-      for (var i = 0; i < weights.length; i++) {
-        var span = weights[i] / 100 * Math.PI * 2;
-        g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r, a, a + span); g.closePath();
-        g.fillStyle = cols[i]; g.fill(); g.strokeStyle = "#F5C542"; g.lineWidth = 6; g.stroke();
-        if (weights[i] >= 4) { g.save(); g.translate(cx, cy); g.rotate(a + span / 2); g.fillStyle = i === 1 ? "#1B2A24" : "#FFF3C4"; g.textAlign = "right"; g.textBaseline = "middle"; g.font = "800 50px Arial, sans-serif"; g.fillText(labels[i], r - 46, 0); g.restore(); }
-        a += span;
-      }
-      g.beginPath(); g.arc(cx, cy, r * 0.17, 0, Math.PI * 2); g.fillStyle = "#08130F"; g.fill(); g.strokeStyle = "#F5C542"; g.lineWidth = 10; g.stroke();
-      g.fillStyle = "#F5C542"; g.font = "700 84px Georgia, serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("B", cx, cy + 6);
+  function msg(t, c) {
+    var m = $("f3dMsg");
+    if (m) { m.className = "f3d-msg" + (c ? " " + c : ""); m.textContent = t || ""; }
+  }
+  function busy(b) {
+    S.busy = !!b;
+    var g = $("f3dGo");
+    if (g) { g.disabled = !!b; g.classList.toggle("busy", !!b); }
+    document.querySelectorAll(".f3d-mbtn, .f3d-step").forEach(function (x) { x.disabled = !!b; });
+  }
+  function paintBal() {
+    var balTxt = snap("flAvailable");
+    if (!balTxt || balTxt === "—" || balTxt === "-") balTxt = snap("flNet");
+    var n = parseInt(String(balTxt || "0").replace(/[^\d.-]/g, ""), 10);
+    if (!isFinite(n) || n < 0) n = 0;
+    var balEl = $("f3dBal");
+    if (balEl) balEl.textContent = n.toLocaleString("en-US");
+    var goal = 500000;
+    while (n >= goal) goal *= 2;
+    var toGo = Math.max(0, goal - n);
+    var toGoEl = $("f3dToGo"); if (toGoEl) toGoEl.textContent = toGo.toLocaleString("en-US");
+    var goalEl = $("f3dGoal"); if (goalEl) goalEl.textContent = goal.toLocaleString("en-US");
+    var fill = $("f3dProgFill");
+    if (fill) fill.style.width = Math.max(0, Math.min(100, (n / goal) * 100)).toFixed(1) + "%";
+    var ml = $("f3dModeLabel");
+    if (ml) ml.textContent = S.mode === "nft" ? "NFT mode" : "Points mode";
+    var col = $("f3dCollect");
+    if (col) col.title = "Collect unlocks at " + goal.toLocaleString("en-US") + " points";
+  }
+  function tickCountdown() {
+    var el = $("f3dEnds"); if (!el) return;
+    var now = new Date();
+    var end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
+    var s = Math.max(0, Math.floor((end - now) / 1000));
+    var h = String(Math.floor(s / 3600)).padStart(2, "0");
+    var m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+    var sec = String(s % 60).padStart(2, "0");
+    el.textContent = h + ":" + m + ":" + sec;
+  }
+
+  /* ---------------- mode ---------------- */
+  function setMode(mode, silent) {
+    if (S.busy) return;
+    S.mode = mode === "nft" ? "nft" : "points";
+    document.querySelectorAll(".f3d-mbtn").forEach(function (b) {
+      var on = b.getAttribute("data-mode") === S.mode;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
     });
-  }
-  function cardBackTex() {
-    return canvasTex(512, 720, function (g, w, h) {
-      g.fillStyle = "#0B1B15"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#F5C542"; g.lineWidth = 16; g.strokeRect(22, 22, w - 44, h - 44);
-      g.strokeStyle = "rgba(245,197,66,.55)"; g.lineWidth = 4; g.strokeRect(48, 48, w - 96, h - 96);
-      g.save(); g.translate(w / 2, h / 2);
-      for (var i = 0; i < 16; i++) { g.rotate(Math.PI / 8); g.strokeStyle = "rgba(245,197,66,.22)"; g.beginPath(); g.moveTo(0, 40); g.lineTo(0, -230); g.stroke(); }
-      g.fillStyle = "#0E2A1F"; g.beginPath(); g.arc(0, 0, 92, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = "#F5C542"; g.lineWidth = 10; g.stroke();
-      g.fillStyle = "#F5C542"; g.font = "700 110px Georgia, serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("B", 0, 10);
-      g.restore();
-    });
-  }
-  function cardFrontTex(outcome) {
-    var win = outcome !== "lose";
-    var txt = outcome === "nft" ? "NFT" : outcome === "lose" ? "LOST" : "+" + outcome;
-    var sub = outcome === "nft" ? "YOU WON AN NFT" : outcome === "lose" ? "TO TREASURY" : "POINTS WON";
-    return canvasTex(512, 720, function (g, w, h) {
-      g.fillStyle = win ? "#0E6A49" : "#12251D"; g.fillRect(0, 0, w, h);
-      g.strokeStyle = "#F5C542"; g.lineWidth = 16; g.strokeRect(22, 22, w - 44, h - 44);
-      g.fillStyle = "#FFF3C4"; g.textAlign = "center"; g.textBaseline = "middle";
-      g.font = "700 " + (txt.length > 4 ? 150 : 200) + "px Georgia, serif"; g.fillText(txt, w / 2, h * 0.44);
-      g.font = "800 34px Arial, sans-serif"; g.fillText(sub, w / 2, h * 0.74);
-    });
-  }
-  function canvasMat(draw, w, h) {
-    var c = document.createElement("canvas"); c.width = w; c.height = h;
-    draw(c.getContext("2d"), w, h);
-    var t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
-    return new THREE.MeshBasicMaterial({ map: t });
-  }
-  function drawWheel(g, w, h, weights) {
-    var labels = ["Lose", "NFT", "+3", "+6", "+9", "+12", "+15"];
-    var cols = ["#0B1F17", "#F5C542", "#12B76A", "#0C3A2A", "#12B76A", "#0C3A2A", "#0B1F17"];
-    var cx = w / 2, cy = h / 2, r = w / 2, a = -Math.PI / 2;
-    for (var i = 0; i < weights.length; i++) {
-      var span = weights[i] / 100 * Math.PI * 2;
-      g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r, a, a + span); g.closePath();
-      g.fillStyle = cols[i]; g.fill(); g.strokeStyle = "#F5C542"; g.lineWidth = 8; g.stroke();
-      if (weights[i] >= 3) {
-        g.save(); g.translate(cx, cy); g.rotate(a + span / 2);
-        g.fillStyle = i === 1 ? "#1B2A24" : "#FFF3C4"; g.textAlign = "right"; g.textBaseline = "middle";
-        g.font = "900 58px Arial, sans-serif"; g.fillText(labels[i], r - 46, 0);
-        g.restore();
-      }
-      a += span;
-    }
-    g.beginPath(); g.arc(cx, cy, r * 0.18, 0, Math.PI * 2); g.fillStyle = "#08130F"; g.fill(); g.strokeStyle = "#F5C542"; g.lineWidth = 12; g.stroke();
-    g.fillStyle = "#F5C542"; g.font = "700 96px Georgia, serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("B", cx, cy + 8);
-  }
-  function drawCardBack(g, w, h) {
-    g.fillStyle = "#ff0000"; g.fillRect(0, 0, w, h);
-    g.strokeStyle = "#F5C542"; g.lineWidth = 16; g.strokeRect(22, 22, w - 44, h - 44);
-    g.strokeStyle = "rgba(245,197,66,.55)"; g.lineWidth = 4; g.strokeRect(48, 48, w - 96, h - 96);
-    g.save(); g.translate(w / 2, h / 2);
-    for (var i = 0; i < 16; i++) { g.rotate(Math.PI / 8); g.strokeStyle = "rgba(245,197,66,.22)"; g.beginPath(); g.moveTo(0, 40); g.lineTo(0, -230); g.stroke(); }
-    g.fillStyle = "#0E2A1F"; g.beginPath(); g.arc(0, 0, 92, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = "#F5C542"; g.lineWidth = 10; g.stroke();
-    g.fillStyle = "#F5C542"; g.font = "700 110px Georgia, serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("B", 0, 10);
-    g.restore();
-  }
-  function drawCardFront(g, w, h, outcome) {
-    var win = outcome !== "lose";
-    var txt = outcome === "nft" ? "NFT" : outcome === "lose" ? "LOST" : "+" + outcome;
-    var sub = outcome === "nft" ? "YOU WON AN NFT" : outcome === "lose" ? "TO TREASURY" : "POINTS WON";
-    g.fillStyle = win ? "#0E6A49" : "#12251D"; g.fillRect(0, 0, w, h);
-    g.strokeStyle = "#F5C542"; g.lineWidth = 16; g.strokeRect(22, 22, w - 44, h - 44);
-    g.fillStyle = "#FFF3C4"; g.textAlign = "center"; g.textBaseline = "middle";
-    g.font = "700 " + (txt.length > 4 ? 150 : 200) + "px Georgia, serif"; g.fillText(txt, w / 2, h * 0.44);
-    g.font = "800 34px Arial, sans-serif"; g.fillText(sub, w / 2, h * 0.74);
-  }
-  function glowTex() { return canvasTex(256, 256, function (g, w, h) { var gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); gr.addColorStop(0, "rgba(255,238,170,1)"); gr.addColorStop(0.4, "rgba(245,197,66,.5)"); gr.addColorStop(1, "rgba(245,197,66,0)"); g.fillStyle = gr; g.fillRect(0, 0, w, h); }); }
-
-  function initRenderer(host) {
-    if (S.renderer) return true;
-    if (!THREE) return false;
-    try {
-      var r = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
-      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      r.setSize(host.clientWidth || 600, host.clientHeight || 320);
-      r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-      r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.2;
-      host.insertBefore(r.domElement, host.firstChild);
-      S.renderer = r;
-      var sc = new THREE.Scene();
-      var cam = new THREE.PerspectiveCamera(38, (host.clientWidth || 600) / (host.clientHeight || 320), 0.1, 100);
-      var env = canvasTex(512, 256, function (g, w, h) {
-        var gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, "#fff2c8"); gr.addColorStop(0.35, "#2f8f6a"); gr.addColorStop(0.62, "#0c1f18"); gr.addColorStop(1, "#e8c25a");
-        g.fillStyle = gr; g.fillRect(0, 0, w, h);
-        g.fillStyle = "rgba(255,255,255,.85)"; g.beginPath(); g.ellipse(w * 0.3, h * 0.22, 60, 24, 0, 0, Math.PI * 2); g.fill();
-      });
-      env.mapping = THREE.EquirectangularReflectionMapping; sc.environment = env;
-      sc.add(new THREE.HemisphereLight(0xfff6dc, 0x14261e, 1.25));
-      sc.add(new THREE.AmbientLight(0xffffff, 0.5));
-      var front = new THREE.DirectionalLight(0xffffff, 2.0); front.position.set(0, 2.5, 8); sc.add(front);
-      var key = new THREE.DirectionalLight(0xfff0c0, 2.4); key.position.set(4, 7, 5); key.castShadow = true;
-      key.shadow.mapSize.set(1024, 1024); key.shadow.camera.near = 1; key.shadow.camera.far = 20; key.shadow.camera.left = -5; key.shadow.camera.right = 5; key.shadow.camera.top = 5; key.shadow.camera.bottom = -5; sc.add(key);
-      var rim = new THREE.PointLight(0x2be07a, 20, 14, 2); rim.position.set(-4, 2, 3); sc.add(rim);
-      var goldL = new THREE.PointLight(0xffd36a, 14, 12, 2); goldL.position.set(3, 3, -2); sc.add(goldL);
-      var floor = new THREE.Mesh(new THREE.CircleGeometry(4.4, 64), new THREE.MeshStandardMaterial({ color: 0x0a1a14, roughness: 0.55, metalness: 0.3 }));
-      floor.rotation.x = -Math.PI / 2; floor.position.y = -1.75; floor.receiveShadow = true; sc.add(floor);
-      var ring = new THREE.Mesh(new THREE.RingGeometry(1.95, 2.02, 64), new THREE.MeshBasicMaterial({ color: 0x2be07a, transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
-      ring.rotation.x = -Math.PI / 2; ring.position.y = -1.74; sc.add(ring);
-      var content = new THREE.Group(); sc.add(content);
-      S.scene = sc; S.camera = cam; S.content = content;
-      window.addEventListener("resize", resize);
-      return true;
-    } catch (e) { return false; }
-  }
-  function resize() {
-    if (!S.renderer) return;
-    var h = $("f3dStage"); if (!h) return;
-    var w = h.clientWidth, hh = h.clientHeight;
-    if (w < 10 || hh < 10) return;
-    var cv = S.renderer.domElement;
-    var curW = cv.width / (S.renderer.getPixelRatio() || 1), curH = cv.height / (S.renderer.getPixelRatio() || 1);
-    if (Math.abs(curW - w) < 1 && Math.abs(curH - hh) < 1) return;
-    S.renderer.setSize(w, hh, false);
-    S.camera.aspect = w / hh; S.camera.updateProjectionMatrix();
-  }
-  function clearStage() { if (S.content) while (S.content.children.length) S.content.remove(S.content.children[S.content.children.length - 1]); if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0; }
-  function loop(fn) {
-    var t0 = performance.now();
-    (function tick(now) {
-      S.raf = requestAnimationFrame(tick);
-      try {
-        // don't burn battery when the Games page or game panel is hidden
-        var v = document.getElementById("view-flip");
-        var g = document.getElementById("f3dGame");
-        if (!v || !v.classList.contains("on") || !g || !g.classList.contains("on")) return;
-      } catch (e) {}
-      try { resize(); } catch (e) {}
-      try { fn((now - t0) / 1000); } catch (e) {}
-      try { if (S.renderer) S.renderer.render(S.scene, S.camera); } catch (e) {}
-    })(t0);
-  }
-
-  /* ---------------- 3D builders ---------------- */
-  function buildCoin() {
-    var g = new THREE.Group();
-    var edgeMat = new THREE.MeshStandardMaterial({ color: 0xE8C25A, metalness: 0.55, roughness: 0.28, emissive: 0x6a4a10, emissiveIntensity: 0.55 });
-    var edge = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.16, 72, 1, true), edgeMat);
-    edge.rotation.x = Math.PI / 2; edge.castShadow = true; g.add(edge);
-    function faceMat(side) {
-      var m = new THREE.MeshBasicMaterial({ color: 0xF3CE62 });
-      try {
-        var tex = goldFaceTex(side);
-        var img = new Image();
-        img.onload = function () { var t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; m.map = t; m.color.set(0xffffff); m.needsUpdate = true; };
-        img.src = tex.image.toDataURL("image/png");
-      } catch (e) {}
-      return m;
-    }
-    var heads = new THREE.Mesh(new THREE.CircleGeometry(1.44, 72), faceMat("heads"));
-    heads.position.z = 0.082; g.add(heads);
-    var tails = new THREE.Mesh(new THREE.CircleGeometry(1.44, 72), faceMat("tails"));
-    tails.position.z = -0.082; tails.rotation.y = Math.PI; g.add(tails);
-    g.add(new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.085, 14, 90), edgeMat));
-    var halo = new THREE.Mesh(new THREE.RingGeometry(2.05, 2.15, 64), new THREE.MeshBasicMaterial({ color: 0xF5C542, transparent: true, opacity: 0.35, side: THREE.DoubleSide }));
-    halo.position.z = -0.4; g.add(halo);
-    g.position.y = 0.1; S.content.add(g);
-    return { group: g };
-  }
-  function buildBox() {
-    var g = new THREE.Group();
-    var wood = new THREE.MeshStandardMaterial({ color: 0x0F2A20, roughness: 0.42, metalness: 0.35 });
-    var gold = new THREE.MeshStandardMaterial({ color: 0xE8C25A, metalness: 0.75, roughness: 0.22, emissive: 0x3a2600, emissiveIntensity: 0.6 });
-    var body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 1.6), wood); body.position.y = -0.4; body.castShadow = true; body.receiveShadow = true; g.add(body);
-    var b1 = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 1.66), gold); b1.position.y = 0.16; g.add(b1);
-    var b2 = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 1.66), gold); b2.position.y = -0.94; g.add(b2);
-    var strap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.22, 1.66), gold); strap.position.y = -0.4; g.add(strap);
-    var lid = new THREE.Group(); lid.position.set(0, 0.22, -0.8);
-    var lidTop = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.42, 1.72), wood); lidTop.position.set(0, 0.21, 0.8); lidTop.castShadow = true; lid.add(lidTop);
-    var lidBand = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.12, 1.78), gold); lidBand.position.set(0, 0.04, 0.8); lid.add(lidBand);
-    var clasp = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.08), gold); clasp.position.set(0, 0.02, 1.66); lid.add(clasp);
-    g.add(lid);
-    // glowing question mark plane on the front
-    var qTex = canvasTex(256, 256, function (c, w, h) { c.clearRect(0, 0, w, h); c.fillStyle = "#FFE08A"; c.font = "900 190px Georgia, serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.shadowColor = "#F5C542"; c.shadowBlur = 30; c.fillText("?", w / 2, h / 2 + 10); });
-    var q = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: qTex, transparent: true }));
-    q.position.set(0, -0.4, 0.82); g.add(q);
-    var glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xffe9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    glow.scale.set(0.2, 0.2, 1); glow.position.set(0, 0.3, 0); g.add(glow);
-    var light = new THREE.PointLight(0xffe08a, 0, 9, 2); light.position.set(0, 0.5, 0); g.add(light);
-    var reward = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 1), new THREE.MeshStandardMaterial({ color: 0xF5C542, metalness: 0.8, roughness: 0.18, emissive: 0x4a3400, emissiveIntensity: 0.7 }));
-    reward.position.set(0, 0.1, 0); reward.scale.setScalar(0.001); reward.castShadow = true; g.add(reward);
-    g.position.y = 0.2; S.content.add(g);
-    return { group: g, lid: lid, glow: glow, light: light, reward: reward, q: q };
-  }
-  function buildWheel(weights) {
-    var g = new THREE.Group();
-    var face = new THREE.Mesh(new THREE.CircleGeometry(1.9, 96), canvasMat(function (c, w, h) { drawWheel(c, w, h, weights); }, 1024, 1024));
-    face.position.z = 0.13; g.add(face);
-    var gold = new THREE.MeshStandardMaterial({ color: 0xE8C25A, metalness: 0.8, roughness: 0.22, emissive: 0x3a2600, emissiveIntensity: 0.55 });
-    var side = new THREE.MeshStandardMaterial({ color: 0x0c1f18, roughness: 0.45, metalness: 0.4 });
-    var body = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 0.24, 96, 1, true), side);
-    body.rotation.x = Math.PI / 2; g.add(body);
-    var back = new THREE.Mesh(new THREE.CircleGeometry(1.9, 96), side); back.position.z = -0.13; back.rotation.y = Math.PI; g.add(back);
-    var rim = new THREE.Mesh(new THREE.TorusGeometry(1.94, 0.1, 16, 96), gold); g.add(rim);
-    var pointer = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.5, 4), new THREE.MeshStandardMaterial({ color: 0xFFE08A, metalness: 0.7, roughness: 0.2, emissive: 0x3a2600, emissiveIntensity: 0.6 }));
-    pointer.position.set(0, 2.35, 0.28); pointer.rotation.x = Math.PI; pointer.rotation.y = Math.PI / 4; g.add(pointer);
-    g.position.y = 0.2; S.content.add(g);
-    return { group: g };
-  }
-  function buildCards() {
-    var g = new THREE.Group(), cards = [];
-    for (var i = 0; i < 3; i++) {
-      var card = new THREE.Group();
-      var backMat = canvasMat(drawCardBack, 512, 720);
-      var face = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 2.04), backMat);
-      face.position.z = 0; card.add(face);
-      card.position.set((i - 1) * 1.85, 0.1, 0);
-      card.rotation.y = (i - 1) * -0.12;
-      card.userData = { idx: i, baseX: (i - 1) * 1.85, baseRotY: (i - 1) * -0.12, faceMat: backMat, picked: false };
-      g.add(card); cards.push(card);
-    }
-    g.position.y = 0.1; S.content.add(g);
-    return { group: g, cards: cards };
-  }
-
-  /* ---------------- game flow ---------------- */
-  var W_DEFAULT = [55, 5, 15, 12, 8, 3, 2];
-  function weights() {
-    var w = W_DEFAULT.slice(), box = $("flPtsOdds");
-    if (box) { var n = (box.textContent || "").match(/(\d+)%/g) || []; if (n.length >= 7) { var p = n.slice(0, 7).map(function (x) { return parseInt(x, 10); }); if (p.reduce(function (a, b) { return a + b; }, 0) === 100) w = p; } }
-    return w;
-  }
-  function outIndex(o) { if (o === "lose") return 0; if (o === "nft") return 1; var n = parseInt(String(o).replace("+", ""), 10) || 3, i = [3, 6, 9, 12, 15].indexOf(n); return i >= 0 ? i + 2 : 2; }
-  var TITLES = { coin: "Coin Flip", reel: "Flip Your Luck", box: "Mystery Box", cards: "Card Pick" };
-
-  function setMode(mode) {
-    S.mode = mode;
-    document.querySelectorAll(".f3d-mbtn").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-mode") === mode); });
-    var pts = $("f3dPtsWrap"), nft = $("f3dNftWrap"), go = $("f3dGo"), hint = $("f3dHint");
-    var g = S.game;
-    var label = { coin: "Toss Coin", reel: "Start Rolling", box: "Open Box", cards: "Reveal Card" }[g] || "Play";
-    if (go) go.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>' + label;
-    if (go) go.className = "f3d-go" + (g === "box" ? " gold" : "");
-    if (pts) pts.style.display = mode === "points" ? "flex" : "none";
-    if (nft) nft.style.display = mode === "nft" ? "flex" : "none";
+    var inner = $("f3dWheelInner");
+    if (inner) inner.innerHTML = wheelSvg();
+    S.segments = segmentsFor(S.mode);
+    renderRotor();
+    var pts = $("f3dPtsWrap"), nft = $("f3dNftWrap");
+    if (pts) pts.style.display = S.mode === "points" ? "flex" : "none";
+    if (nft) nft.classList.toggle("on", S.mode === "nft");
     paintBal();
-    if (hint) {
-      if (g === "cards") hint.innerHTML = "Pick a Card<small>Reveal your reward!</small>";
-      else hint.innerHTML = "";
+    if (!silent) {
+      if (S.mode === "points") msg("Set your wager and press SPIN — points only on the wheel.", "ok");
+      else msg("Pick a BELIEF NFT and press SPIN — NFT artwork and points are on the wheel.", "ok");
+      vibrate(6);
     }
-    if (mode === "points") msg(g === "coin" ? "Choose Heads or Tails, set your wager and press Toss Coin." : g === "reel" ? "Set your wager and press Start Rolling — match your luck on the reels." : g === "box" ? "Pick a chest, set your wager and press Open Box." : "Pick a card, set your wager and press Reveal Card.");
-    else msg("Choose one of your BELIEF NFTs, then press " + label + " — the vault decides on-chain.");
   }
 
-  function resetDomCards() {
-    document.querySelectorAll(".f3d-dcard").forEach(function (c) { c.classList.remove("flipped", "picked"); var f = c.querySelector(".f3d-dfront"); if (f) { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>?</b><span>pick</span>"; } });
-    S.pickedCard = 1;
-    var h = $("f3dCardHint"); if (h) h.textContent = "Tap a card to pick it";
-    document.querySelectorAll(".f3d-dcard").forEach(function (x, i) { x.classList.toggle("picked", i === 1); });
+  /* ---------------- result reading (existing handlers) ---------------- */
+  var PROGRESS_RE = /confirm|waiting|approving|pending|sending|processing|checking|loading|…|\.\.\./i;
+  function readPoints() {
+    var rEl = $("flResult");
+    var rt = rEl ? (rEl.textContent || "").trim() : "";
+    if (rt && rt !== S.prevPtsResult && !PROGRESS_RE.test(rt)) {
+      S.prevPtsResult = rt;
+      if (/won/i.test(rt)) return { outcome: "win", text: rt };
+      if (/lost/i.test(rt)) return { outcome: "lose", text: rt };
+      if (/didn.t go through/i.test(rt)) return { outcome: "error", text: rt };
+    }
+    var m = $("flPointsMsg"); if (!m) return null;
+    var t = (m.textContent || "").trim();
+    if (!t || t === S.prevPtsMsg) return null;
+    S.prevPtsMsg = t;
+    if (PROGRESS_RE.test(t) && !/won|lost/i.test(t)) return null;
+    if (/won|win|doubled|\+\s*\d+\s*points?/i.test(t)) return { outcome: "win", text: t };
+    if (/lost|lose|treasury/i.test(t)) return { outcome: "lose", text: t };
+    return { outcome: "error", text: t };
   }
-  function resetDomBox() {
-    S.pickedBox = null;
-    document.querySelectorAll("#f3dDomBox .f3d-chest").forEach(function (c) {
-      c.classList.remove("picked", "open", "win", "dim", "shake");
-      var r = c.querySelector(".f3d-chest-reward"); if (r) r.innerHTML = "";
-      var b = c.querySelector(".f3d-chest-base"); if (b) b.style.display = "";
-    });
-    var h = $("f3dBoxHint"); if (h) h.textContent = "Pick a chest to open";
+  function readNft() {
+    var e = $("flNftResult"); if (!e) return null;
+    var t = (e.textContent || "").trim();
+    if (t && t !== S.prevNft && !/ready when you are|pick|choose/i.test(t) && !PROGRESS_RE.test(t)) {
+      S.prevNft = t;
+      var pm = /\+\s*(\d+)\s*points?/i.exec(t);
+      if (pm) return { outcome: "+" + pm[1], text: t };
+      if (e.classList.contains("lose") || /lost/i.test(t)) return { outcome: "lose", text: t };
+      if (e.classList.contains("win") || /won/i.test(t)) return { outcome: "nft", text: t };
+    }
+    return null;
   }
-  function wireDomBox() {
-    document.querySelectorAll("#f3dDomBox .f3d-chest").forEach(function (c) {
-      c.addEventListener("click", function () {
-        if (S.game !== "box" || S.busy) return;
-        S.pickedBox = parseInt(c.getAttribute("data-box"), 10) || 0;
-        document.querySelectorAll("#f3dDomBox .f3d-chest").forEach(function (x) { x.classList.toggle("picked", x === c); });
-        sfx.card(); vibrate(8);
-        var h = $("f3dBoxHint"); if (h) h.textContent = "Chest " + (S.pickedBox + 1) + " selected — press Open Box";
-        msg("Chest " + (S.pickedBox + 1) + " selected — press Open Box.", "ok");
-      });
-    });
+  function nearestPts(v) {
+    var best = PTS_VALUES[0], bestD = 1e9;
+    for (var i = 0; i < PTS_VALUES.length; i++) {
+      var d = Math.abs(PTS_VALUES[i] - v);
+      if (d < bestD) { bestD = d; best = PTS_VALUES[i]; }
+    }
+    return best;
   }
+  function classify(res) {
+    var out = res.outcome, text = res.text || "";
+    if (out === "lose") {
+      var nftLoss = S.mode === "nft" || /NFT|#\d+/.test(text);
+      return {
+        kind: "lose",
+        note: nftLoss ? "Your NFT went to the treasury. Better luck next spin." : "Your wager went to the treasury. Better luck next spin.",
+        text: text
+      };
+    }
+    if (out === "nft") {
+      var m = /#(\d+)/.exec(text);
+      var id = m ? m[1] : "";
+      var art = id ? ((((parseInt(id, 10) - 1) % 8) + 8) % 8 + 1) : (1 + Math.floor(Math.random() * 8));
+      var sent = /sent to your wallet/i.test(text);
+      return {
+        kind: "nft",
+        art: art,
+        tokenId: id,
+        note: sent ? "Your Belief NFT was sent to your wallet in the same transaction." : "Payout pending — the team will send your Belief NFT from the treasury shortly.",
+        text: text
+      };
+    }
+    var amt = 0;
+    if (/^\+\d+$/.test(out)) amt = parseInt(out.slice(1), 10);
+    else {
+      var m2 = /won\s*\+?\s*(\d+)\s*points?/i.exec(text) || /\+\s*(\d+)\s*points?/i.exec(text);
+      amt = m2 ? parseInt(m2[1], 10) : 0;
+    }
+    if (!amt) {
+      var av = $("flAmount");
+      amt = Math.floor(Number(av && av.value) || 0) || 3;
+    }
+    return {
+      kind: "pts",
+      amt: amt,
+      note: S.mode === "nft" ? "Points added to your balance — your NFT stayed in your wallet." : "Your wager was doubled and added to your points balance.",
+      text: text
+    };
+  }
+  function pickSegment(result) {
+    var segs = S.segments || [];
+    var cand = [], i;
+    if (result.kind === "lose") {
+      for (i = 0; i < segs.length; i++) if (segs[i].t === "lose") cand.push(i);
+    } else if (result.kind === "nft") {
+      for (i = 0; i < segs.length; i++) if (segs[i].t === "nft" && segs[i].art === result.art) cand.push(i);
+      if (!cand.length) for (i = 0; i < segs.length; i++) if (segs[i].t === "nft") cand.push(i);
+    } else {
+      var want = nearestPts(result.amt);
+      for (i = 0; i < segs.length; i++) if (segs[i].t === "pts" && segs[i].v === want) cand.push(i);
+      if (!cand.length) for (i = 0; i < segs.length; i++) if (segs[i].t === "pts") cand.push(i);
+    }
+    if (!cand.length) { for (i = 0; i < segs.length; i++) if (segs[i].t === "pts") cand.push(i); }
+    if (!cand.length) cand = [0];
+    return cand[Math.floor(Math.random() * cand.length)];
+  }
+
+  /* ---------------- popup ---------------- */
+  function hidePop() {
+    var p = $("f3dPop");
+    if (p) p.classList.remove("on");
+    if (S.popTimer) { clearTimeout(S.popTimer); S.popTimer = 0; }
+  }
+  function hideHelp() { var p = $("f3dHelpPop"); if (p) p.classList.remove("on"); }
+  function showPop(result) {
+    var pop = $("f3dPop"), body = $("f3dPopBody");
+    if (!pop || !body) return;
+    var html = "";
+    if (result.kind === "nft") {
+      var art = result.art || 1;
+      var name = result.tokenId ? "BELIEF #" + result.tokenId : "Belief NFT";
+      html = '<div class="f3d-pop-badge">BELIEF COLLECTION</div>'
+        + '<h3 class="f3d-pop-title">You won a Belief NFT!</h3>'
+        + '<div class="f3d-pop-art"><img src="' + ART[art - 1] + '" alt="' + esc(name) + '"><span class="f3d-pop-artname">' + esc(name) + '</span></div>'
+        + '<p class="f3d-pop-sub">' + esc(result.note || "") + '</p>';
+    } else if (result.kind === "pts") {
+      html = '<div class="f3d-pop-badge">POINTS WON</div>'
+        + '<h3 class="f3d-pop-title">You won +' + result.amt + ' point' + (result.amt === 1 ? "" : "s") + '!</h3>'
+        + '<div class="f3d-pop-pts"><span class="f3d-coinbig">B</span><b>+' + result.amt + '</b></div>'
+        + '<p class="f3d-pop-sub">' + esc(result.note || "") + '</p>';
+    } else {
+      html = '<div class="f3d-pop-badge lose">NO LUCK</div>'
+        + '<h3 class="f3d-pop-title">The wheel says… not this time</h3>'
+        + '<div class="f3d-pop-lose">✕</div>'
+        + '<p class="f3d-pop-sub">' + esc(result.note || "") + '</p>';
+    }
+    html += '<div class="f3d-pop-btns"><button type="button" class="f3d-pop-btn" id="f3dPopClose">Continue</button><button type="button" class="f3d-pop-btn ghost" id="f3dPopAgain">Spin again</button></div>';
+    body.innerHTML = html;
+    pop.classList.add("on");
+    var close = $("f3dPopClose"), again = $("f3dPopAgain");
+    if (close) close.addEventListener("click", hidePop);
+    if (again) again.addEventListener("click", function () { hidePop(); start(); });
+    if (result.kind === "lose") { sfx("lose"); vibrate(30); }
+    else {
+      sfx("win");
+      if (result.kind === "nft") sfx("claim");
+      vibrate([18, 35, 25]);
+    }
+  }
+
+  /* ---------------- spin + landing ---------------- */
+  function cancelAsync() {
+    S.runToken++;
+    if (S.spinRaf) { try { cancelAnimationFrame(S.spinRaf); } catch (e) {} S.spinRaf = 0; }
+    if (S.poll) { clearInterval(S.poll); S.poll = 0; }
+    if (S.landTimer) { clearTimeout(S.landTimer); S.landTimer = 0; }
+    if (S.popTimer) { clearTimeout(S.popTimer); S.popTimer = 0; }
+    S.landing = false;
+    S.resolving = false;
+  }
+  function stopAll() {
+    cancelAsync();
+    busy(false);
+    hidePop();
+    hideHelp();
+    S.result = null;
+    S.resolving = false;
+    S.landed = false;
+  }
+  function spinLoop(tok) {
+    var last = performance.now();
+    function tick() {
+      if (tok !== S.runToken) return;
+      if (S.landing) return;
+      var now = performance.now();
+      var dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      S.angle = (S.angle + S.speed * dt) % 360;
+      renderRotor();
+      if (S.sound && !soundMuted() && now - (S.lastTick || 0) > 170) {
+        S.lastTick = now;
+        sfx("click");
+      }
+      S.spinRaf = requestAnimationFrame(tick);
+    }
+    S.spinRaf = requestAnimationFrame(tick);
+  }
+  function landOn(result, tok) {
+    var segs = S.segments || [];
+    var idx = pickSegment(result);
+    var segMid = idx * SEG_DEG;
+    var jitter = (Math.random() * 2 - 1) * (SEG_DEG * 0.26);
+    var targetMod = ((-segMid + jitter) % 360 + 360) % 360;
+    var cur = ((S.angle % 360) + 360) % 360;
+    var delta = ((targetMod - cur) % 360 + 360) % 360;
+    var turns = 4;
+    var from = S.angle;
+    var final = S.angle + turns * 360 + delta;
+    var dur = LAND_MS;
+    var t0 = performance.now();
+    S.landing = true;
+    function step() {
+      if (tok !== S.runToken) return;
+      var p = Math.min(1, (performance.now() - t0) / dur);
+      var e = 1 - Math.pow(1 - p, 3.2);
+      S.angle = from + (final - from) * e;
+      renderRotor();
+      if (p < 1) {
+        S.spinRaf = requestAnimationFrame(step);
+        return;
+      }
+      S.angle = ((final % 360) + 360) % 360;
+      renderRotor();
+      S.landing = false;
+      S.resolving = false;
+      S.landed = true;
+      S.result = result;
+      S.lastResult = result;
+      S.landedSeg = idx;
+      sfx("click");
+      vibrate(result.kind === "lose" ? 28 : [14, 26, 16]);
+      busy(false);
+      var amtEl = $("flAmount");
+      if (amtEl && !amtEl.value) amtEl.value = "1";
+      paintBal();
+      S.popTimer = setTimeout(function () {
+        S.popTimer = 0;
+        if (tok !== S.runToken) return;
+        showPop(result);
+      }, 260);
+    }
+    S.spinRaf = requestAnimationFrame(step);
+  }
+  function beginLanding(res, tok) {
+    if (S.resolving) return;
+    S.resolving = true;
+    var result = classify(res);
+    if (S.poll) { clearInterval(S.poll); S.poll = 0; }
+    var wait = Math.max(0, MIN_SPIN_MS - (performance.now() - S.t0));
+    S.landTimer = setTimeout(function () {
+      S.landTimer = 0;
+      if (tok !== S.runToken) return;
+      S.landing = true;
+      landOn(result, tok);
+    }, wait);
+  }
+  function failRun(text) {
+    if (S.poll) { clearInterval(S.poll); S.poll = 0; }
+    if (S.landTimer) { clearTimeout(S.landTimer); S.landTimer = 0; }
+    S.resolving = false;
+    S.result = null;
+    msg(text || "Something went wrong — please try again.", "err");
+    busy(false);
+    var tok = S.runToken;
+    var from = S.angle, final = S.angle + 360 + 140, t0 = performance.now(), dur = 1000;
+    S.landing = true;
+    function step() {
+      if (tok !== S.runToken) return;
+      var p = Math.min(1, (performance.now() - t0) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      S.angle = from + (final - from) * e;
+      renderRotor();
+      if (p < 1) { S.spinRaf = requestAnimationFrame(step); }
+      else { S.angle = ((final % 360) + 360) % 360; renderRotor(); S.landing = false; }
+    }
+    S.spinRaf = requestAnimationFrame(step);
+  }
+  function poll(tok) {
+    if (tok !== S.runToken) { if (S.poll) { clearInterval(S.poll); S.poll = 0; } return; }
+    if (!S.result) {
+      var r = S.mode === "points" ? readPoints() : readNft();
+      if (r) {
+        if (r.outcome === "error") { failRun(r.text); return; }
+        S.result = r;
+        beginLanding(r, tok);
+        return;
+      }
+      var errTxt = "";
+      if (S.mode === "points") {
+        var pm = snap("flPointsMsg");
+        if (pm && /couldn|can't|cannot|error|failed|not enough|only have|available to flip|need|invalid|connect|enter|reject|must|first|minimum|maximum/i.test(pm)) errTxt = pm;
+      } else {
+        var nm = snap("flNftMsg");
+        if (nm && nm !== S.prevNftMsg && !PROGRESS_RE.test(nm)) {
+          S.prevNftMsg = nm;
+          if (/pick|select|connect|wallet|approve|reject|denied|fail|error|not |can't|couldn|insufficient|no browser|disabled/i.test(nm)) errTxt = nm;
+        }
+      }
+      if (errTxt) { failRun(errTxt); return; }
+      if (!S.retried && S.mode === "points" && performance.now() - S.clickAt > 2200) {
+        var pmNow = snap("flPointsMsg");
+        if (!pmNow) {
+          S.retried = true;
+          try { var b2 = $("flPointsBtn"); if (b2) { if (b2.disabled) b2.disabled = false; b2.click(); } } catch (eR) {}
+        }
+      }
+      if (performance.now() - S.t0 > (S.mode === "points" ? 25000 : 120000)) {
+        failRun(S.mode === "points" ? "No response from the server — please try again." : "Still waiting for the transaction — check your wallet.");
+      }
+      return;
+    }
+  }
+  async function start() {
+    if (S.busy) return;
+    if (!walletConnected()) { msg("Connect your wallet to spin the wheel.", "err"); gateNote(true); return; }
+    if (S.mode === "points") {
+      var a = $("flAmount"), v = a ? parseInt(a.value, 10) : 0;
+      if (!v || v < 1) { msg("Enter the points you want to wager.", "err"); return; }
+      var avTxt = snap("flAvailable");
+      if (avTxt && /^\d+(\.\d+)?$/.test(avTxt) && parseFloat(avTxt) <= 0) {
+        msg("You have 0 points available to spin. Stake BELIEF NFTs to earn points.", "err");
+        return;
+      }
+    }
+    hidePop(); hideHelp();
+    cancelAsync();
+    S.result = null; S.lastResult = null; S.resolving = false; S.landed = false; S.landing = false;
+    var tok = S.runToken;
+    busy(true);
+    try {
+      var _pm = $("flPointsMsg"); if (_pm) _pm.textContent = "";
+      var _nm = $("flNftMsg"); if (_nm) _nm.textContent = "";
+      var _nr = $("flNftResult"); if (_nr) { _nr.textContent = ""; _nr.className = "flip-result"; }
+      var _pr = $("flResult"); if (_pr) { _pr.textContent = "Flipping…"; _pr.className = "flip-result"; }
+      var _ps = $("flResultSub"); if (_ps) _ps.textContent = "";
+    } catch (e) {}
+    S.prevNft = ""; S.prevNftMsg = ""; S.prevPtsMsg = ""; S.prevPtsResult = "";
+    msg(S.mode === "points" ? "Spinning the wheel…" : "Spinning the wheel — confirm in your wallet…");
+    vibrate(14);
+    S.lastTick = 0;
+    spinLoop(tok);
+    var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
+    try {
+      if (typeof window.__flipOnShow === "function") {
+        await Promise.race([window.__flipOnShow(), new Promise(function (r) { setTimeout(r, 350); })]);
+      }
+    } catch (e0) {}
+    if (tok !== S.runToken) return;
+    if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
+    var btn = S.mode === "points" ? $("flPointsBtn") : $("flNftBtn");
+    if (!btn) { failRun("Connect your wallet to use NFT mode, or switch to Points."); return; }
+    S.retried = false;
+    S.clickAt = performance.now();
+    S.t0 = performance.now();
+    try { if (btn.disabled) btn.disabled = false; btn.click(); } catch (e1) {}
+    S.poll = setInterval(function () { poll(tok); }, 100);
+  }
+
   /* ---------------- wallet sync (disconnect / switch account) ---------------- */
   function initWalletSync() {
     if (window.__f3dWalletSync) return;
@@ -765,12 +829,13 @@
     var eth = window.ethereum;
     S.lastAcct = null;
     function acct() {
-      try { if (eth && eth.request) return eth.request({ method: "eth_accounts" }).then(function (l) { return (l && l[0]) ? String(l[0]).toLowerCase() : ""; }).catch(function () { return ""; }); } catch (e) {}
+      try {
+        if (eth && eth.request) return eth.request({ method: "eth_accounts" }).then(function (l) { return (l && l[0]) ? String(l[0]).toLowerCase() : ""; }).catch(function () { return ""; });
+      } catch (e) {}
       return Promise.resolve("");
     }
     acct().then(function (a0) {
       S.lastAcct = a0;
-      // wallet already authorised: make sure the flip module is attached to it
       if (a0) { var pill = $("flWalletPill"); if (!pill || pill.hidden) { var c = $("flConnectBtn"); if (c && !c.hidden) { try { c.click(); } catch (e) {} } } }
     });
     function onAccounts(list) {
@@ -778,7 +843,6 @@
       if (S.lastAcct === null) { S.lastAcct = a1; return; }
       if (a1 === S.lastAcct) return;
       S.lastAcct = a1;
-      // account disconnected or switched -> start clean so the right wallet is shown
       if (S.busy) return;
       try { location.reload(); } catch (e) {}
     }
@@ -790,92 +854,57 @@
     document.addEventListener("visibilitychange", function () { if (!document.hidden) acct().then(function (a1) { onAccounts(a1 ? [a1] : []); }); });
   }
 
-
-  /* ---------------- arcade sidebar: Rewards & Odds ---------------- */
-  function buildArcSide() {
-    var game = $("f3dGame"); if (!game || $("f3dArcSide")) return;
-    var side = document.createElement("aside");
-    side.className = "f3d-arcside";
-    side.id = "f3dArcSide";
-    game.appendChild(side);
-    paintArcSide();
-    // refresh whenever the on-chain odds text changes
-    var box = $("flPtsOdds");
-    if (box) { try { new MutationObserver(paintArcSide).observe(box, { childList: true, characterData: true, subtree: true }); } catch (e) {} }
-  }
-  function paintArcSide() {
-    var side = $("f3dArcSide"); if (!side) return;
-    var w = weights();
-    var cols = ["#9AB3A5", "#F5C542", "#2BE07A", "#1E9E68", "#2BE07A", "#1E9E68", "#9AB3A5"];
-    var labels = ["Lose", "NFT win", "+3 pts", "+6 pts", "+9 pts", "+12 pts", "+15 pts"];
-    var pays = ["0 pts", "1x NFT", "3 pts", "6 pts", "9 pts", "12 pts", "15 pts"];
-    var rows = "";
-    var order = [1, 6, 5, 4, 3, 2, 0];
-    for (var k = 0; k < order.length; k++) {
-      var i = order[k];
-      var cls = i === 1 ? " nft" : (i === 0 ? " lose" : "");
-      rows += '<div class="f3d-odd' + cls + '"><span><span class="dot" style="background:' + cols[i] + '"></span>' + labels[i] + '</span><b>' + w[i] + '% · ' + pays[i] + '</b></div>';
-    }
-    side.innerHTML = '<h5>On-chain odds</h5><p>Outcome · chance · payout — set by the vault owner and decided on-chain before the reels land.</p><div class="f3d-odds-list">' + rows + '</div><div class="f3d-arcnote">NFT win pays a random BELIEF NFT from the vault. Points wins keep your NFT in your wallet. Lose sends it to the treasury.</div>';
-  }
-
   function openDrawer() {
     try {
-      var d = document.getElementById('navDrawer');
+      var d = document.getElementById("navDrawer");
       if (!d) return;
-      d.classList.add('open'); d.setAttribute('aria-hidden', 'false');
-      document.body.classList.add('drawer-open');
-      var b = document.getElementById('navBurgerBtn');
-      if (b) b.setAttribute('aria-expanded', 'true');
+      d.classList.add("open"); d.setAttribute("aria-hidden", "false");
+      document.body.classList.add("drawer-open");
+      var b = document.getElementById("navBurgerBtn");
+      if (b) b.setAttribute("aria-expanded", "true");
     } catch (e) {}
   }
 
-  function wireDomCards() {
-    document.querySelectorAll(".f3d-dcard").forEach(function (c) {
-      c.addEventListener("click", function () {
-        if (S.game !== "cards" || S.busy) return;
-        S.pickedCard = parseInt(c.getAttribute("data-dc"), 10) || 0;
-        document.querySelectorAll(".f3d-dcard").forEach(function (x) { x.classList.toggle("picked", x === c); });
-        sfx.card(); vibrate(8);
-        var h = $("f3dCardHint"); if (h) h.textContent = "Card " + (S.pickedCard + 1) + " selected — press Reveal Card";
-        msg("Card " + (S.pickedCard + 1) + " selected — press Reveal Card.", "ok");
-      });
-    });
+  /* ---------------- open / close / routing ---------------- */
+  function onFlipRoute() {
+    try {
+      var seg = String(location.pathname || "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+      if (seg === "flip" || seg.indexOf("flip/") === 0) return true;
+      if (/^flip(\/|$)/.test(String(location.hash || "").replace(/^#/, "").toLowerCase())) return true;
+    } catch (e) {}
+    return false;
   }
-
   function openGame(g, opts) {
     opts = opts || {};
-    if (!TITLES[g]) return;
+    if (g && g !== "wheel") g = "wheel";
     if (!$("f3dGame")) build();
-    if (!walletConnected()) {
-      gateNote(true);
-      if (!opts.fromRoute) {
-        try { var c0 = document.getElementById("flConnectBtn"); if (c0) { c0.scrollIntoView({ behavior: "smooth", block: "center" }); } } catch (e) {}
-        return;
-      }
-      // Direct/shared link: still open the game screen; controls prompt to connect.
-    } else gateNote(false);
-    S.game = g;
     var pick = $("f3dPick"), game = $("f3dGame");
     if (!pick || !game) return;
-    // Move the playing screen to <body> so position:fixed is truly viewport-relative
-    // (a transformed .view ancestor would otherwise trap it inside the page flow).
+    if (S.game === "wheel" && game.classList.contains("on") && opts.fromRoute) return;
+    S.game = "wheel";
     if (game.parentNode !== document.body) document.body.appendChild(game);
-    pick.classList.add("f3d-hide"); game.classList.add("on");
+    pick.classList.add("f3d-hide");
+    game.classList.add("on");
     document.body.classList.add("f3d-open");
-    try { document.getElementById("f3d").style.display = ""; } catch (e) {}
-    var t = $("f3dGTitle"); if (t) t.innerHTML = GAME_ICON[g] + "<span>" + TITLES[g] + "</span>";
-    var cs = $("f3dCoinSide"); if (cs) cs.style.display = g === "coin" ? "flex" : "none";
-    buildArcSide(); paintArcSide();
-    setMode(S.mode);
+    try { var w = $("f3d"); if (w) w.style.display = ""; } catch (e) {}
+    if (!S.wasOpen) { hidePop(); hideHelp(); msg(""); }
+    S.wasOpen = true;
+    updateGate();
+    setMode(S.mode, true);
+    paintBal();
+    refreshSoundBtn();
     try { if (typeof window.__flipOnShow === "function") window.__flipOnShow(); } catch (e) {}
-    setTimeout(paintBal, 900);
-    loadScene(g);
-    if (!opts.fromRoute) { try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl(g, false); } catch (e) {} }
+    if (!opts.fromRoute && !opts.fromPop) {
+      S.openedFromHub = true;
+      try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl("wheel", false); } catch (e) {}
+    } else {
+      S.openedFromHub = false;
+    }
   }
-  function backToPick() {
-    stopGameAnims();
-    if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0;
+  function closeGame(noUrl) {
+    stopAll();
+    S.game = null;
+    S.wasOpen = false;
     var game = $("f3dGame"), pick = $("f3dPick"), wrap = $("f3d");
     if (game) {
       game.classList.remove("on");
@@ -884,503 +913,20 @@
     if (pick) pick.classList.remove("f3d-hide");
     document.body.classList.remove("f3d-open");
     try { window.scrollTo(0, 0); } catch (e) {}
-    hideResult();
     msg("");
-    try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl("", false); } catch (e) {}
+  }
+  function backToHub() {
+    if (S.busy) { msg("Hold on — your spin is resolving…", "ok"); return; }
+    closeGame(true);
+    try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl("", true); } catch (e) {}
+  }
+  function updateGate() {
+    var ok = walletConnected();
+    gateNote(!ok);
+    if (ok) refreshSoundBtn();
   }
 
-  function loadScene(g) {
-    var stage = $("f3dStage"); if (!stage) return;
-    hideResult();
-    S.result = null;
-    var dom = $("f3dDomCards"), dreel = $("f3dDomReel"), dbox = $("f3dDomBox"), dcoin = $("f3dDomCoin");
-    if (dom) dom.classList.toggle("on", g === "cards");
-    if (dreel) dreel.classList.toggle("on", g === "reel");
-    if (dbox) dbox.classList.toggle("on", g === "box");
-    if (dcoin) dcoin.classList.toggle("on", g === "coin");
-    if (g === "coin") {
-      var cvsC = stage.querySelector("canvas"); if (cvsC) cvsC.style.display = "none";
-      resetDomCoin();
-      return;
-    }
-    if (g === "cards") {
-      var cvs = stage.querySelector("canvas"); if (cvs) cvs.style.display = "none";
-      resetDomCards();
-      return;
-    }
-    if (g === "reel") {
-      var cvsR = stage.querySelector("canvas"); if (cvsR) cvsR.style.display = "none";
-      resetDomReel();
-      return;
-    }
-    if (g === "box") {
-      var cvsB = stage.querySelector("canvas"); if (cvsB) cvsB.style.display = "none";
-      resetDomBox();
-      return;
-    }
-    if (dom) dom.classList.remove("on");
-    if (dreel) dreel.classList.remove("on");
-    if (dbox) dbox.classList.remove("on");
-    if (dcoin) dcoin.classList.remove("on");
-    var cvsOld = stage.querySelector("canvas"); if (cvsOld) cvsOld.style.display = "";
-    requestAnimationFrame(function () { requestAnimationFrame(function () { loadSceneNow(g); }); });
-  }
-  function loadSceneNow(g) {
-    var stage = $("f3dStage"); if (!stage) return;
-    ensureThree().then(function () {
-      if (!initRenderer(stage)) { var fb = $("f3dFb"); if (fb) fb.classList.add("on"); return; }
-      resize(); clearStage();
-      setTimeout(resize, 60);
-      var fb = $("f3dFb"); if (fb) fb.classList.remove("on");
-      S.result = null; var cam = S.camera;
-      if (g === "coin") { cam.position.set(0, 0.75, 6.8); cam.lookAt(0, 0.05, 0); S.assets = buildCoin(); loop(function (t) { var a = S.assets.group; a.rotation.y = Math.sin(t * 0.8) * 0.26; a.rotation.x = Math.sin(t * 1.1) * 0.06; a.position.y = 0.1 + Math.sin(t * 1.6) * 0.05; }); }
-      if (g === "cards") { cam.position.set(0, 0.5, 5.4); cam.lookAt(0, 0.05, 0); S.assets = buildCards(); loop(function (t) { S.assets.cards.forEach(function (c, i) { c.position.y = 0.1 + Math.sin(t * 1.4 + i * 0.8) * 0.04; }); }); }
-      var cv = S.renderer.domElement;
-      cv.style.cursor = g === "cards" ? "pointer" : "default";
-      cv.onclick = function (ev) {
-        if (g !== "cards" || S.busy) return;
-        var r = cv.getBoundingClientRect(), nx = ((ev.clientX - r.left) / r.width) * 2 - 1;
-        var pick = nx < -0.33 ? 0 : nx > 0.33 ? 2 : 1;
-        S.pickedCard = pick;
-        S.assets.cards.forEach(function (c, i) { c.userData.picked = i === pick; });
-        sfx.card(); vibrate(8);
-        msg("Card " + (pick + 1) + " selected — press Reveal Card.", "ok");
-      };
-    }).catch(function () { var fb = $("f3dFb"); if (fb) { fb.classList.add("on"); fb.textContent = "3D isn't available on this device — the game still works. Press the button and the result will show here."; } });
-  }
-
-  /* ---------------- result detection (existing handlers) ---------------- */
-  var PROGRESS_RE = /confirm|waiting|approving|pending|sending|processing|checking|loading|…|\.\.\./i;
-  function readPoints() {
-    var rEl = $("flResult");
-    var rt = rEl ? (rEl.textContent || "").trim() : "";
-    if (rt && rt !== (S.prevPtsResult || "") && !PROGRESS_RE.test(rt)) {
-      if (/won/i.test(rt)) return { outcome: "win", text: rt };
-      if (/lost/i.test(rt)) return { outcome: "lose", text: rt };
-      if (/didn.t go through/i.test(rt)) return { outcome: "error", text: rt };
-    }
-    var m = $("flPointsMsg"); if (!m) return null;
-    var t = (m.textContent || "").trim(); if (!t || t === (S.prevPtsMsg || "")) return null;
-    if (PROGRESS_RE.test(t) && !/won|lost/i.test(t)) return null;
-    if (/won|win|doubled|\+\s*\d+\s*points?/i.test(t)) return { outcome: "win", text: t };
-    if (/lost|lose|treasury/i.test(t)) return { outcome: "lose", text: t };
-    return { outcome: "error", text: t };
-  }
-  function readNft() {
-    var e = $("flNftResult"); if (!e) return null;
-    var t = (e.textContent || "").trim();
-    if (t && t !== (S.prevNft || "") && !/ready when you are|pick|choose/i.test(t)) {
-      var pm = /\+\s*(\d+)\s*points?/i.exec(t);
-      if (pm) return { outcome: "+" + pm[1], text: t };
-      if (e.classList.contains("lose") || /lost/i.test(t)) return { outcome: "lose", text: t };
-      if (e.classList.contains("win") || /won/i.test(t)) return { outcome: "nft", text: t };
-    }
-    var nm = $("flNftMsg"); if (nm) {
-      var mt = (nm.textContent || "").trim();
-      if (mt && mt !== (S.prevNftMsg || "") && !PROGRESS_RE.test(mt)) return { outcome: "error", text: mt };
-    }
-    return null;
-  }
-  function watch() {
-    var pm = $("flPointsMsg");
-    if (pm && !pm.__w) { pm.__w = 1; new MutationObserver(function () { if (!S.busy) return; var r = readPoints(); if (!r) return; if (r.outcome === "error") { busy(false); msg(r.text, "err"); } else S.result = r; }).observe(pm, { childList: true, characterData: true, subtree: true }); }
-    var pr = $("flResult");
-    if (pr && !pr.__w) { pr.__w = 1; new MutationObserver(function () { if (!S.busy) return; var r = readPoints(); if (!r) return; if (r.outcome === "error") { busy(false); msg(r.text, "err"); } else S.result = r; }).observe(pr, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class"] }); }
-    var ne = $("flNftResult");
-    if (ne && !ne.__w) { ne.__w = 1; new MutationObserver(function () { if (!S.busy) return; var r = readNft(); if (r) S.result = r; }).observe(ne, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class"] }); }
-  }
-
-  /* ---------------- reveal + animations ---------------- */
-  function showResult(out, text) {
-    var el = $("f3dRes"); if (!el) return;
-    var big = out === "lose" ? "No luck" : out === "nft" ? "You won an NFT!" : out === "win" ? "You won!" : "You won +" + String(out).replace("+", "") + " points!";
-    el.className = "f3d-res on" + (out === "lose" ? " lose" : "");
-    el.innerHTML = "<b>" + big + "</b><span>" + String(text || "").replace(/</g, "&lt;") + "</span>";
-    if (out === "lose") sfx.lose(); else sfx.win();
-    vibrate(out === "lose" ? 30 : [18, 35, 25]);
-  }
-  function hideResult() { var e = $("f3dRes"); if (e) { e.className = "f3d-res"; e.innerHTML = ""; } }
-
-  function selectedOwnedToken() {
-    try {
-      var sel = document.querySelector("#flOwnedList .tok.sel, #flOwnedList .sel, #flOwnedList .selected, #flOwnedList [aria-selected='true'], #flOwnedList [data-sel='1']");
-      if (sel) return true;
-      var any = document.querySelector("#flOwnedList .tok, #flOwnedList [data-id], #flOwnedList button");
-      if (!any) return true; // no list rendered yet: let the app show its own message
-      return false;
-    } catch (e) { return true; }
-  }
-  function snapText(id) { var e = $(id); return e ? (e.textContent || "").trim() : ""; }
-  function stopGameAnims() {
-    S.runToken = (S.runToken || 0) + 1;
-    try { var box = $("f3dDomBox"); if (box) box.querySelectorAll(".f3d-chest").forEach(function (c) { c.classList.remove("shake"); }); } catch (e) {}
-  }
-  async function start() {
-    if (S.busy) return;
-    if (!walletConnected()) { msg("Connect your wallet to play.", "err"); gateNote(true); return; }
-    var g = S.game;
-    if (g === "box" && S.pickedBox == null) { msg("Pick one of the three chests first.", "err"); return; }
-    if (g === "cards" && S.pickedCard == null) S.pickedCard = 1;
-    if (S.mode === "points") {
-      var a = $("flAmount"), v = a ? parseInt(a.value, 10) : 0;
-      if (!v || v < 1) { msg("Enter the points you want to wager.", "err"); return; }
-      var avTxt = snapText("flAvailable");
-      if (avTxt && /^\d+(\.\d+)?$/.test(avTxt) && parseFloat(avTxt) <= 0) {
-        msg("You have 0 points available to flip. Stake BELIEF NFTs to earn points.", "err");
-        return;
-      }
-    } else {
-      /* let the app validate the NFT selection and surface its own message */
-    }
-    hideResult(); S.result = null; stopGameAnims(); var runTok = S.runToken; busy(true);
-    // clear previous messages so an identical new result is still detected
-    try {
-      var _pm = $("flPointsMsg"); if (_pm) _pm.textContent = "";
-      var _nm = $("flNftMsg"); if (_nm) _nm.textContent = "";
-      var _nr = $("flNftResult"); if (_nr) { _nr.textContent = ""; _nr.className = "flip-result"; }
-      var _pr = $("flResult"); if (_pr) { _pr.textContent = "Flipping…"; _pr.className = "flip-result"; }
-      var _ps = $("flResultSub"); if (_ps) _ps.textContent = "";
-    } catch (e) {}
-    S.prevNft = ""; S.prevNftMsg = ""; S.prevPtsMsg = ""; S.prevPtsResult = "";
-    msg(g === "coin" ? "Flipping the coin…" : g === "reel" ? "Spinning the reels…" : g === "box" ? "Opening the box…" : "Revealing your card…");
-    var t0 = performance.now();
-    sfx.spin(); vibrate(12);
-    if (g === "coin") animCoin(); if (g === "reel") animReel(); if (g === "box") animBox(); if (g === "cards") animCards();
-    var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
-    try { if (typeof window.__flipOnShow === "function") await Promise.race([window.__flipOnShow(), new Promise(function (r) { setTimeout(r, 350); })]); } catch (e0) {}
-    if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
-    var btn = S.mode === "points" ? $("flPointsBtn") : $("flNftBtn");
-    if (!btn) { busy(false); msg("Connect your wallet to use NFT mode, or switch to Points.", "err"); return; }
-    S.retried = false; S.clickAt = performance.now();
-    try { if (btn.disabled) btn.disabled = false; btn.click(); } catch (e1) {}
-    var minDur = g === "coin" ? 1500 : g === "box" ? 1600 : g === "reel" ? 2100 : 800;
-    var maxWait = S.mode === "points" ? 25000 : 120000;
-    var poll = setInterval(function () {
-      // surface app errors immediately (no NFT selected, wallet rejected, wrong network, …)
-      if (!S.result) {
-        var errTxt = "";
-        if (S.mode === "points") { var pm = snapText("flPointsMsg"); if (pm && /couldn|can't|cannot|error|failed|not enough|only have|available to flip|need|invalid|connect|enter|reject|must|first|minimum|maximum/i.test(pm)) errTxt = pm; }
-        else { var nm = snapText("flNftMsg"); if (nm && nm !== S.prevNftMsg && /pick|select|connect|wallet|approve|reject|denied|fail|error|not |can't|couldn|insufficient/i.test(nm)) errTxt = nm; }
-        if (errTxt) {
-          clearInterval(poll); busy(false);
-          stopGameAnims();
-          if (g === "coin") resetDomCoin();
-          msg(errTxt, "err");
-          // stop the reveal animation: clear pending result
-          return;
-        }
-      }
-      if (!S.result && !S.retried && S.mode === "points" && performance.now() - t0 > 2200) {
-        var pmNow = snapText("flPointsMsg");
-        if (!pmNow) {
-          S.retried = true;
-          try { var b2 = $("flPointsBtn"); if (b2) { if (b2.disabled) b2.disabled = false; b2.click(); } } catch (eR) {}
-        }
-      }
-      if (S.result && S.result.outcome === "error") {
-        clearInterval(poll); busy(false); stopGameAnims(); if (g === "coin") resetDomCoin(); msg(S.result.text, "err"); S.result = null; return;
-      }
-      if (S.result) {
-        clearInterval(poll);
-        var wait = Math.max(0, minDur - (performance.now() - t0));
-        setTimeout(function () {
-          busy(false);
-          showResult(S.result.outcome, S.result.text);
-          paintBal();
-          try { if (typeof window.__flipOnShow === "function") window.__flipOnShow(); } catch (e3) {}
-          setTimeout(paintBal, 1200);
-          msg("");
-        }, wait);
-      } else if (performance.now() - t0 > maxWait) {
-        clearInterval(poll); busy(false); stopGameAnims();
-        msg(S.mode === "points" ? "No response from the server — please try again." : "Still waiting for the transaction — check your wallet.", "err");
-      }
-    }, 120);
-  }
-
-  function coinSideNow() {
-    try {
-      var on = document.querySelector("#f3dCoinSide [data-side].on");
-      if (on) return on.getAttribute("data-side") === "tails" ? "tails" : "heads";
-      var leg = document.querySelector('[data-side-group="points"] .side-btn.sel');
-      if (leg) return leg.getAttribute("data-side") === "tails" ? "tails" : "heads";
-    } catch (e) {}
-    return S.coinSide === "tails" ? "tails" : "heads";
-  }
-  function resetDomCoin() {
-    S.coinSide = coinSideNow();
-    var d = $("f3dDomCoin"), c = $("f3dCoin3d");
-    if (d) d.classList.remove("win", "lose");
-    if (c) {
-      c.style.transition = "none";
-      c.style.transform = "rotateY(" + (S.coinSide === "tails" ? 180 : 0) + "deg) rotateX(0deg) translateY(0px)";
-    }
-    var h = $("f3dCoinHint"); if (h) h.textContent = "Choose Heads or Tails, then press Toss Coin";
-    if (S.coinRaf) { cancelAnimationFrame(S.coinRaf); S.coinRaf = 0; }
-  }
-  function animCoin() {
-    var d = $("f3dDomCoin"), c = $("f3dCoin3d"), hint = $("f3dCoinHint");
-    if (!d || !c) return;
-    if (S.coinRaf) { cancelAnimationFrame(S.coinRaf); S.coinRaf = 0; }
-    d.classList.remove("win", "lose");
-    var picked = coinSideNow();
-    S.coinSide = picked;
-    if (hint) hint.textContent = "Tossing…";
-    var t0 = performance.now();
-    var landed = false, spinning = true, settleSide = 0;
-    var fromY = picked === "tails" ? Math.PI : 0;
-    var spins = 6;
-    function land() {
-      if (landed) return;
-      landed = true;
-      var out = S.result && S.result.outcome;
-      var win = out !== "lose";
-      // Win lands on the called side; lose lands on the opposite side.
-      var finalSide = win ? picked : (picked === "heads" ? "tails" : "heads");
-      var targetY = (finalSide === "tails" ? Math.PI : 0) + Math.PI * 2 * spins;
-      var fromY2 = fromY + Math.PI * 2 * spins;
-      var s0 = performance.now(), dur = 650;
-      (function settle() {
-        var q = Math.min(1, (performance.now() - s0) / dur);
-        var e = 1 - Math.pow(1 - q, 3);
-        var y = fromY2 + (targetY - fromY2) * e;
-        var x = Math.sin(q * Math.PI) * 0.18;
-        var lift = Math.sin(q * Math.PI) * 22;
-        c.style.transform = "translateY(" + (-lift) + "px) rotateY(" + y + "deg) rotateX(" + (x * 57.3) + "deg)";
-        if (q < 1) S.coinRaf = requestAnimationFrame(settle);
-        else {
-          c.style.transform = "rotateY(" + (finalSide === "tails" ? 180 : 0) + "deg)";
-          d.classList.add(win ? "win" : "lose");
-          if (hint) hint.textContent = finalSide === "tails" ? "Landed on TAILS" : "Landed on HEADS";
-          sfx.land(); vibrate(win ? [18, 35, 25] : 30);
-        }
-      })();
-    }
-    (function frame() {
-      var p = Math.min(1, (performance.now() - t0) / 1350);
-      var ease = 1 - Math.pow(1 - p, 2.2);
-      var y = fromY + ease * Math.PI * 2 * spins;
-      var x = Math.sin(p * Math.PI) * 0.42;
-      var lift = Math.sin(p * Math.PI) * Math.min(90, (d.clientHeight || 240) * 0.22);
-      c.style.transform = "translateY(" + (-lift) + "px) rotateY(" + y + "deg) rotateX(" + (x * 57.3) + "deg)";
-      if (p < 1) {
-        S.coinRaf = requestAnimationFrame(frame);
-      } else if (spinning) {
-        // Keep spinning slowly until the result is known (max ~4s), then land.
-        var t1 = performance.now();
-        (function wait() {
-          if (S.result) { land(); return; }
-          if (performance.now() - t1 > 4000) { land(); return; }
-          c.style.transform = "translateY(0px) rotateY(" + (fromY + Math.PI * 2 * spins + (performance.now() - t1) * 0.006) + "deg)";
-          S.coinRaf = requestAnimationFrame(wait);
-        })();
-      }
-    })();
-  }
-  function paintBoxOutcome(out) {
-    var box = $("f3dDomBox"); if (!box) return;
-    var idx = S.pickedBox == null ? 0 : S.pickedBox;
-    var chest = box.querySelectorAll(".f3d-chest")[idx];
-    if (!chest) return;
-    var rew = chest.querySelector(".f3d-chest-reward");
-    var base = chest.querySelector(".f3d-chest-base");
-    if (base) base.style.display = "none";
-    var html;
-    if (out === "nft") html = "<img src='art-" + (1 + Math.floor(Math.random() * 8)) + ".jpeg' alt='Belief NFT'><small>Belief NFT from the vault</small>";
-    else if (out === "lose") html = "<b>LOSE</b><small>to treasury</small>";
-    else if (out === "win") html = "<b>WIN</b><small>points doubled</small>";
-    else html = "<b>+" + String(out).replace("+", "") + "</b><small>points</small>";
-    if (rew) rew.innerHTML = html;
-    chest.classList.add("open");
-    if (out !== "lose") chest.classList.add("win");
-    box.querySelectorAll(".f3d-chest").forEach(function (c) { if (c !== chest) c.classList.add("dim"); });
-    var h = $("f3dBoxHint"); if (h) h.textContent = out === "lose" ? "No luck — better next time." : "You won! Reward revealed.";
-    sfx.open(); vibrate(out === "lose" ? 30 : [18, 35, 25]);
-  }
-  function animBox() {
-    var box = $("f3dDomBox"); if (!box) return;
-    var idx = S.pickedBox == null ? 0 : S.pickedBox;
-    var chest = box.querySelectorAll(".f3d-chest")[idx];
-    if (!chest) return;
-    var tok = S.runToken;
-    sfx.shake(); vibrate(12);
-    chest.classList.add("shake");
-    var h = $("f3dBoxHint"); if (h) h.textContent = "Opening chest " + (idx + 1) + "…";
-    var t0 = performance.now(), opened = false;
-    (function frame() {
-      if (tok !== S.runToken) return;
-      var el = performance.now() - t0;
-      if (el < 1200) { if (Math.random() < 0.08) sfx.shake(); requestAnimationFrame(frame); }
-      else if (!opened) {
-        opened = true;
-        chest.classList.remove("shake");
-        sfx.land();
-        var w = setInterval(function () {
-          if (tok !== S.runToken) { clearInterval(w); return; }
-          if (!S.result) {
-            if (performance.now() - t0 > 32000) { clearInterval(w); chest.classList.remove("shake"); }
-            return;
-          }
-          clearInterval(w);
-          paintBoxOutcome(S.result.outcome);
-        }, 60);
-      }
-    })();
-  }
-  var REEL_ART = ["art-1.jpeg","art-2.jpeg","art-3.jpeg","art-4.jpeg","art-5.jpeg","art-6.jpeg","art-7.jpeg","art-8.jpeg"];
-  var REEL_PTS = ["+3","+6","+9","+12","+15"];
-  function reelTileHtml(t) {
-    if (!t) return "<div class='f3d-rtile'>B</div>";
-    if (t.type === "nft") return "<div class='f3d-rtile nft'><img src='" + t.img + "' alt='Belief NFT'><span>NFT</span></div>";
-    if (t.type === "lose") return "<div class='f3d-rtile lose'>LOSE<small>treasury</small></div>";
-    if (t.type === "win") return "<div class='f3d-rtile pts'>WIN<small>doubled</small></div>";
-    return "<div class='f3d-rtile pts'>" + t.label + "<small>PTS</small></div>";
-  }
-  function randomReelTile() {
-    if (Math.random() < 0.5) return { type: "nft", img: REEL_ART[Math.floor(Math.random() * REEL_ART.length)] };
-    return { type: "pts", label: REEL_PTS[Math.floor(Math.random() * REEL_PTS.length)] };
-  }
-  function resetDomReel() {
-    var r = $("f3dDomReel"); if (!r) return;
-    r.querySelectorAll(".f3d-rcol").forEach(function (c, i) {
-      c.classList.remove("spin", "win");
-      c.innerHTML = reelTileHtml(i % 2 === 0 ? { type: "nft", img: REEL_ART[i % REEL_ART.length] } : { type: "pts", label: REEL_PTS[i % REEL_PTS.length] });
-    });
-    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Press Start Rolling to spin the prize reels";
-    r.querySelectorAll(".f3d-ochip").forEach(function (c) { c.classList.remove("on"); });
-  }
-  function finalReelTile(out) {
-    if (out === "nft") return { type: "nft", img: REEL_ART[Math.floor(Math.random() * REEL_ART.length)] };
-    if (out === "lose") return { type: "lose" };
-    if (out === "win") return { type: "win" };
-    return { type: "pts", label: "+" + String(out).replace("+", "") };
-  }
-  function paintReelOutcome(out) {
-    var r = $("f3dDomReel"); if (!r) return;
-    var cols = r.querySelectorAll(".f3d-rcol");
-    cols.forEach(function (c, i) {
-      c.classList.remove("spin", "win");
-      if (i === 2) {
-        c.innerHTML = reelTileHtml(finalReelTile(out));
-        if (out !== "lose") c.classList.add("win");
-      } else {
-        c.innerHTML = reelTileHtml(randomReelTile());
-      }
-    });
-    var h = r.querySelector(".f3d-reel-hint");
-    if (h) h.textContent = out === "lose" ? "No luck — better next time." : "You won! Prize revealed.";
-  }
-  function animReel() {
-    var r = $("f3dDomReel"); if (!r) return;
-    sfx.spin();
-    var cols = Array.prototype.slice.call(r.querySelectorAll(".f3d-rcol"));
-    cols.forEach(function (c) { c.classList.add("spin"); });
-    var h = r.querySelector(".f3d-reel-hint"); if (h) h.textContent = "Rolling…";
-    vibrate(12);
-    var stopped = false, rolling = true, delay = 65;
-    function rollOnce() {
-      if (!rolling) return;
-      cols.forEach(function (c, i) {
-        c.innerHTML = reelTileHtml(randomReelTile());
-      });
-      if (Math.random() < 0.18) tone(520 + Math.random() * 300, 0.04, "triangle", 0.02);
-      setTimeout(rollOnce, delay);
-    }
-    rollOnce();
-    var t0 = performance.now();
-    (function waitResult() {
-      if (stopped) return;
-      if (S.result) {
-        // Gradually slow the reels before settling on the final result.
-        var steps = [140, 210, 300, 420, 560];
-        var idx = 0;
-        (function slow() {
-          if (idx >= steps.length) {
-            rolling = false; stopped = true;
-            cols.forEach(function (c) { c.classList.remove("spin"); });
-            sfx.land();
-            paintReelOutcome(S.result.outcome);
-            return;
-          }
-          cols.forEach(function (c) { c.innerHTML = reelTileHtml(randomReelTile()); });
-          setTimeout(slow, steps[idx++]);
-        })();
-      } else if (performance.now() - t0 > 12000) {
-        rolling = false; stopped = true;
-        cols.forEach(function (c) { c.classList.remove("spin"); });
-      } else {
-        requestAnimationFrame(waitResult);
-      }
-    })();
-  }
-  function animCards() {
-    var dom = $("f3dDomCards");
-    if (dom && dom.classList.contains("on")) {
-      var cards = document.querySelectorAll(".f3d-dcard");
-      var pick = (S.pickedCard == null) ? 1 : S.pickedCard;
-      cards.forEach(function (x, i) { x.classList.toggle("picked", i === pick); });
-      sfx.card(); vibrate(10);
-      var tok = S.runToken;
-      var tStart = performance.now();
-      var w = setInterval(function () {
-        if (tok !== S.runToken) { clearInterval(w); return; }
-        if (!S.result) { if (performance.now() - tStart > 32000) clearInterval(w); return; }
-        clearInterval(w);
-        var out = S.result.outcome, c = cards[pick];
-        if (!c) return;
-        var f = c.querySelector(".f3d-dfront");
-        if (f) {
-          if (out === "nft") {
-            var art = REEL_ART[Math.floor(Math.random() * REEL_ART.length)];
-            f.className = "f3d-dface f3d-dfront";
-            f.innerHTML = "<img src='" + art + "' alt='Belief NFT'><b>Belief NFT</b><span>from the vault</span>";
-          }
-          else if (out === "lose") { f.className = "f3d-dface f3d-dfront lose"; f.innerHTML = "<b>LOST</b><span>to treasury</span>"; }
-          else if (out === "win") { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>WIN</b><span>points doubled</span>"; }
-          else { f.className = "f3d-dface f3d-dfront"; f.innerHTML = "<b>+" + String(out).replace("+", "") + "</b><span>points won</span>"; }
-        }
-        c.classList.add("flipped");
-        var h = $("f3dCardHint"); if (h) h.textContent = "";
-      }, 80);
-      return;
-    }
-    var a = S.assets; if (!a || !a.cards) return;
-    var idx = S.pickedCard == null ? 1 : S.pickedCard, card = a.cards[idx], t0 = performance.now(), up = false;
-    (function frame() {
-      var p = Math.min(1, (performance.now() - t0) / 500);
-      card.position.y = 0.1 + Math.sin(Math.PI * p) * 0.5;
-      if (p >= 1 && !up) {
-        up = true; sfx.card();
-        var w = setInterval(function () {
-          if (!S.result) return;
-          clearInterval(w);
-          var out = S.result.outcome;
-          try {
-            var cc = document.createElement("canvas"); cc.width = 512; cc.height = 720;
-            drawCardFront(cc.getContext("2d"), 512, 720, out);
-            var tt = new THREE.CanvasTexture(cc); tt.colorSpace = THREE.SRGBColorSpace; tt.needsUpdate = true;
-            card.userData.faceMat.map = tt; card.userData.faceMat.needsUpdate = true;
-          } catch (e) {}
-          var r0 = performance.now();
-          (function tick() { var q = Math.min(1, (performance.now() - r0) / 600); card.rotation.y = card.userData.baseRotY + (1 - Math.pow(1 - q, 3)) * Math.PI; if (q < 1) requestAnimationFrame(tick); })();
-        }, 60);
-      }
-      if (p < 1) requestAnimationFrame(frame);
-    })();
-  }
-
-  /* ---------------- UI ---------------- */
-  var GAME_ICON = {
-    coin: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#F5C542" stroke="#FFF0C0" stroke-width="3"/><circle cx="32" cy="32" r="18" fill="none" stroke="#9A6B12" stroke-width="2"/><text x="32" y="41" text-anchor="middle" font-size="24" font-family="Georgia" font-weight="700" fill="#3B2606">B</text></svg>',
-    box: '<svg viewBox="0 0 64 64"><rect x="11" y="28" width="42" height="25" rx="4" fill="#0F2A20" stroke="#F5C542" stroke-width="3"/><rect x="9" y="19" width="46" height="11" rx="3" fill="#F5C542"/><rect x="29" y="19" width="6" height="34" fill="#F5C542"/><text x="32" y="45" text-anchor="middle" font-size="14" font-family="Georgia" font-weight="700" fill="#FFE08A">?</text></svg>',
-    reel: '<svg viewBox="0 0 64 64"><rect x="6" y="14" width="46" height="36" rx="9" fill="#0B1B15" stroke="#F5C542" stroke-width="3"/><rect x="12" y="20" width="10" height="24" rx="3" fill="#F6F1E6"/><rect x="24" y="20" width="10" height="24" rx="3" fill="#F6F1E6"/><rect x="36" y="20" width="10" height="24" rx="3" fill="#F6F1E6"/><text x="17" y="37" text-anchor="middle" font-size="10" font-family="Georgia" font-weight="700" fill="#B9532A">B</text><text x="29" y="37" text-anchor="middle" font-size="9" font-family="Georgia" font-weight="700" fill="#3F7A4E">+9</text><text x="41" y="37" text-anchor="middle" font-size="9" font-family="Georgia" font-weight="700" fill="#3F7A4E">B</text><rect x="50" y="28" width="4" height="14" rx="2" fill="#FFE08A"/><circle cx="52" cy="24" r="4" fill="#FFE08A"/></svg>',
-    cards: '<svg viewBox="0 0 64 64"><rect x="10" y="14" width="24" height="36" rx="4" transform="rotate(-10 22 32)" fill="#0B1B15" stroke="#F5C542" stroke-width="3"/><rect x="28" y="14" width="24" height="36" rx="4" transform="rotate(8 40 32)" fill="#0E2A1F" stroke="#F5C542" stroke-width="3"/><text x="40" y="38" text-anchor="middle" font-size="16" font-family="Georgia" font-weight="700" fill="#F5C542" transform="rotate(8 40 32)">B</text></svg>'
-  };
-  function pickCard(g) {
-    var desc = { coin: "Call Heads or Tails — classic 3D coin flip", reel: "Flip your luck — slots, points & NFT wins", box: "Open the mystery vault box", cards: "Pick a card, reveal your reward" }[g] || "";
-    var tag = { coin: "3D Coin", reel: "New", box: "Box", cards: "Cards" }[g] || "";
-    return '<button class="f3d-card" type="button" data-game="' + g + '"><span class="f3d-tag">' + tag + '</span><div class="f3d-ico">' + GAME_ICON[g] + '</div><div class="f3d-cbody"><h4>' + TITLES[g] + '</h4><p>' + desc + '</p><span class="f3d-play">Play <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div></button>';
-  }
+  /* ---------------- build ---------------- */
   function build() {
     var view = document.getElementById("view-flip");
     if (!view || document.getElementById("f3d")) return;
@@ -1389,74 +935,135 @@
     wrap.id = "f3d";
     wrap.innerHTML = ''
       + '<div class="f3d-panel" id="f3dPick">'
-      + '  <div class="f3d-head"><div class="f3d-brand"><i>B</i>BELIEF <em>NFT</em></div><button class="f3d-x" type="button" id="f3dClose" aria-label="Close games">✕</button></div>'
-      + '  <div class="f3d-title"><h3>Choose Your <em>Game</em></h3><p>Pick a game and start playing!</p></div>'
-      + '  <div class="f3d-gate" id="f3dGate"><span>Connect your wallet to play the games</span><button type="button" id="f3dGateBtn">Connect Wallet</button></div>'
-      + '  <div class="f3d-cards">' + pickCard("coin") + pickCard("reel") + pickCard("box") + pickCard("cards") + '</div>'
+      + '  <div class="f3d-head"><div class="f3d-brand"><i><img src="img-1.jpeg" alt="BELIEF"></i><span>BELIEF <em>NFT</em></span></div><a class="f3d-x" href="/" aria-label="Close games">✕</a></div>'
+      + '  <div class="f3d-title"><h3>Spin <em>Quest</em></h3><p>One wheel, two ways to play. <b>Points</b> mode spins for points only. <b>NFT</b> mode adds Belief NFT artwork to the wheel.</p></div>'
+      + '  <div class="f3d-gate" id="f3dGate"><span>Connect your wallet to spin the wheel</span><button type="button" id="f3dGateBtn">Connect Wallet</button></div>'
+      + '  <div class="f3d-wallet" id="f3dWalletSlot"></div>'
+      + '  <div class="f3d-cards f3d-cards-single">'
+      + '    <button class="f3d-card" type="button" data-game="wheel">'
+      + '      <span class="f3d-tag">SPIN QUEST</span>'
+      + '      <div class="f3d-ico">' + miniWheelSvg() + '</div>'
+      + '      <div class="f3d-cbody"><h4>Spin Quest Prize Wheel</h4><p>Spin the BELIEF wheel for +3 to +15 points, a Belief NFT from the vault, or lose to the treasury. Switch between Points and NFT mode inside.</p><span class="f3d-play">Play <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>'
+      + '    </button>'
+      + '  </div>'
       + '  <div class="f3d-prizes"><span class="f3d-prizes-t">What you can win</span>'
-      + '    <span class="f3d-pz nft">NFT <small>a BELIEF NFT from the vault</small></span>'
+      + '    <span class="f3d-pz nft">Belief NFT <small>NFT mode — from the vault</small></span>'
       + '    <span class="f3d-pz">+3 pts</span><span class="f3d-pz">+6 pts</span><span class="f3d-pz">+9 pts</span><span class="f3d-pz">+12 pts</span><span class="f3d-pz">+15 pts</span>'
-      + '    <span class="f3d-pz lose">Lose <small>your NFT goes to the treasury</small></span>'
+      + '    <span class="f3d-pz lose">Lose <small>to the treasury</small></span>'
       + '  </div>'
+      + '  <div class="f3d-history" id="f3dHistorySlot"><h5>Recent spins</h5></div>'
       + '</div>'
-      + '<div class="f3d-panel f3d-game" id="f3dGame">'
-      + '  <div class="f3d-bar">'
-      + '    <span class="f3d-barleft"><button class="f3d-back" type="button" id="f3dBack"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back</button><button class="f3d-back f3d-menu" type="button" id="f3dMenu">&#9776; Menu</button></span>'
-      + '    <span class="f3d-gtitle" id="f3dGTitle"></span>'
-      + '    <span class="f3d-bal" id="f3dBal">0 pts</span>'
+      + '<div class="f3d-game" id="f3dGame">'
+      + '  <div class="f3d-deco" aria-hidden="true"></div>'
+      + '  <div class="f3d-shell">'
+      + '    <div class="f3d-top">'
+      + '      <button class="f3d-round" type="button" id="f3dBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>'
+      + '      <div class="f3d-brandmid"><div class="f3d-script"><img src="img-1.jpeg" alt=""><span>BELIEF</span></div><div class="f3d-h1">Spin Quest</div><div class="f3d-ends">Ends in <b id="f3dEnds">23:59:59</b></div></div>'
+      + '      <div class="f3d-topbtns"><button class="f3d-round" type="button" id="f3dSound" aria-label="Sound" title="Sound on">♪</button><button class="f3d-round" type="button" id="f3dHelp" aria-label="Help" title="How it works">?</button></div>'
+      + '    </div>'
+      + '    <div class="f3d-balcard">'
+      + '      <div class="f3d-balrow"><span class="f3d-coin"><b>B</b></span><b class="f3d-balnum" id="f3dBal">0</b><button class="f3d-collect" type="button" id="f3dCollect" disabled>Collect</button></div>'
+      + '      <div class="f3d-progrow"><span>Only <b id="f3dToGo">500,000</b> to go to collect!</span><span class="f3d-goal"><i class="f3d-coin sm"><b>B</b></i><b id="f3dGoal">500,000</b></span></div>'
+      + '      <div class="f3d-prog"><i id="f3dProgFill"></i></div>'
+      + '      <div class="f3d-balmeta"><span id="f3dModeLabel">Points mode</span><span>Spins left: <b>∞</b></span></div>'
+      + '    </div>'
+      + '    <div class="f3d-modes" role="tablist" aria-label="Prize mode">'
+      + '      <button class="f3d-mbtn on" type="button" role="tab" data-mode="points"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/></svg>Points</button>'
+      + '      <button class="f3d-mbtn" type="button" role="tab" data-mode="nft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 15l4-4 4 4 3-3 5 5"/></svg>NFT</button>'
+      + '    </div>'
+      + '    <div class="f3d-gate f3d-gate-w" id="f3dGateW"><span>Connect your wallet to spin</span><button type="button" id="f3dGateBtnW">Connect Wallet</button></div>'
+      + '    <div class="f3d-wheelwrap">'
+      + '      <div class="f3d-wheel" id="f3dWheel">'
+      + '        <div class="f3d-wheel-glow" aria-hidden="true"></div>'
+      + '        <div class="f3d-wheel-inner" id="f3dWheelInner"></div>'
+      + '        <div class="f3d-pointer" aria-hidden="true"><svg viewBox="0 0 60 84"><defs><linearGradient id="f3dPtr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE9A8"/><stop offset=".5" stop-color="#F0B63A"/><stop offset="1" stop-color="#8A4E0A"/></linearGradient></defs><path d="M30 81 C15 60 6 45 6 29 A24 24 0 1 1 54 29 C54 45 45 60 30 81Z" fill="#A8122A" stroke="url(#f3dPtr)" stroke-width="5"/><circle cx="30" cy="29" r="10" fill="url(#f3dPtr)" stroke="#FFF3C4" stroke-width="2.5"/></svg></div>'
+      + '      </div>'
+      + '    </div>'
+      + '    <div class="f3d-actions">'
+      + '      <div class="f3d-wagerrow" id="f3dPtsWrap"><span class="f3d-wagerlbl">Wager</span><button class="f3d-step" type="button" id="f3dMinus" aria-label="Decrease wager">−</button><span id="f3dAmountSlot"></span><button class="f3d-step" type="button" id="f3dPlus" aria-label="Increase wager">+</button><span class="f3d-ptsunit">pts</span></div>'
+      + '      <div class="f3d-nftrow" id="f3dNftWrap"></div>'
+      + '      <button class="f3d-spinbtn" type="button" id="f3dGo"><span>SPIN</span></button>'
+      + '    </div>'
+      + '    <div class="f3d-msg" id="f3dMsg"></div>'
+      + '    <div class="f3d-foot"><span>Spins left: <b>∞</b></span><span>Spins are free — results are final.</span></div>'
       + '  </div>'
-      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div><div class="f3d-domcoin" id="f3dDomCoin"><div class="f3d-coin3d" id="f3dCoin3d"><div class="f3d-coin-face front"><b>B</b><small>HEADS</small></div><div class="f3d-coin-face back"><b>B</b><small>TAILS</small></div></div><div class="f3d-coin-shadow"></div><div class="f3d-coin-hint" id="f3dCoinHint">Choose Heads or Tails, then press Toss Coin</div></div>'
-      + '    <div class="f3d-domreel" id="f3dDomReel"><div class="f3d-reel-top"><span class="f3d-ochip">Belief NFT</span><span class="f3d-ochip">+3</span><span class="f3d-ochip">+6</span><span class="f3d-ochip on">+9</span><span class="f3d-ochip">+12</span><span class="f3d-ochip">+15</span><span class="f3d-ochip">Lose</span></div><div class="f3d-reelbox"><div class="f3d-reelstrip"><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-1.jpeg" alt="Belief NFT"><span>NFT</span></div></div><div class="f3d-rcol"><div class="f3d-rtile pts">+9<small>PTS</small></div></div><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-2.jpeg" alt="Belief NFT"><span>NFT</span></div></div><div class="f3d-rcol"><div class="f3d-rtile pts">+15<small>PTS</small></div></div><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-3.jpeg" alt="Belief NFT"><span>NFT</span></div></div></div><div class="f3d-reel-lever"><b></b>SPIN</div></div><div class="f3d-reel-hint">Press Start Rolling to spin the prize reels</div></div>'
-      + '    <div class="f3d-dombox" id="f3dDomBox"><div class="f3d-chests"><div class="f3d-chest" data-box="0"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div><div class="f3d-chest" data-box="1"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div><div class="f3d-chest" data-box="2"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div></div><div class="f3d-domhint" id="f3dBoxHint">Pick a chest to open</div></div>'
-      + '    <div class="f3d-domcards" id="f3dDomCards"><div class="f3d-dcard" data-dc="0"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="1"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="2"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dhint" id="f3dCardHint">Tap a card to pick it</div></div><div class="f3d-res" id="f3dRes"></div></div>'
-      + '  <div class="f3d-mode">'
-      + '    <button class="f3d-mbtn on" type="button" data-mode="points"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v8"/></svg>Play with Points</button>'
-      + '    <button class="f3d-mbtn" type="button" data-mode="nft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 15l4-4 4 4 3-3 5 5"/></svg>Play with NFT</button>'
-      + '  </div>'
-      + '  <div class="f3d-hint" id="f3dHint"></div>'
-      + '  <div class="f3d-ctrl">'
-      + '    <div class="f3d-side" id="f3dCoinSide" style="display:none"><button type="button" data-side="heads" class="on">Heads</button><button type="button" data-side="tails">Tails</button></div>'
-      + '    <div class="f3d-side" id="f3dPtsWrap"><span class="f3d-wager"><span class="lbl">Wager:</span><button class="step" type="button" id="f3dMinus">−</button><span id="f3dAmountSlot"></span><button class="step" type="button" id="f3dPlus">+</button></span></div>'
-      + '    <div class="f3d-side" id="f3dNftWrap" style="display:none"></div>'
-      + '    <button class="f3d-go" type="button" id="f3dGo">Flip</button>'
-      + '  </div>'
-      + '  <div class="f3d-msg" id="f3dMsg"></div>'
-      + '  <div class="f3d-tools"><button class="f3d-tool" type="button" id="f3dSound" title="Sound on/off">♪</button><button class="f3d-tool" type="button" id="f3dVib" title="Vibration on/off">≈</button></div>'
+      + '  <div class="f3d-pop" id="f3dPop" role="dialog" aria-modal="true"><div class="f3d-pop-card" id="f3dPopCard"><div id="f3dPopBody"></div></div></div>'
+      + '  <div class="f3d-pop" id="f3dHelpPop" role="dialog" aria-modal="true"><div class="f3d-pop-card f3d-help-card">'
+      + '    <div class="f3d-pop-badge">HOW IT WORKS</div><h3 class="f3d-pop-title">Spin Quest</h3>'
+      + '    <ul class="f3d-helplist">'
+      + '      <li><b>Points mode</b> — the wheel shows only points (+3, +6, +9, +12, +15) and Lose. Set your wager and press SPIN.</li>'
+      + '      <li><b>NFT mode</b> — the wheel adds Belief NFT artwork from the collection. Pick a BELIEF NFT to wager; the vault can pay points, an NFT, or take it to the treasury.</li>'
+      + '      <li><b>Same vault, same odds.</b> Every spin goes through the existing BELIEF points / FlipVault flow — nothing changes the on-chain odds.</li>'
+      + '      <li><b>Landing</b> — the wheel spins until the result is confirmed, then slows down and lands on the matching (or nearest) prize.</li>'
+      + '    </ul>'
+      + '    <div class="f3d-pop-btns"><button type="button" class="f3d-pop-btn" id="f3dHelpClose">Got it</button></div>'
+      + '  </div></div>'
       + '</div>';
+
     var host = document.getElementById("flipGamesHost");
     if (host) { host.innerHTML = ""; host.appendChild(wrap); } else view.appendChild(wrap);
-    // move the wallet connect bar into the games panel (the legacy flip area is hidden)
-    var wbar = view.querySelector(".fl-wallet");
-    if (wbar) {
-      wbar.removeAttribute("style");
-      var slot = document.createElement("div");
-      slot.className = "f3d-wallet";
-      slot.appendChild(wbar);
-      var panel = $("f3dPick");
-      if (panel) panel.insertBefore(slot, panel.children[1] || null);
-    }
 
-    // hide every legacy flip element — only the new games panel stays visible
-    Array.prototype.slice.call(view.children).forEach(function (c) { if (c !== wrap && !c.contains(wrap)) c.style.display = "none"; });
-    ["flCoinWrap", "flNftCoinWrap", "flPtsOdds", "flPointsBtn", "flNftBtn", "flResult", "flResultSub", "flNftResult", "flNftResultSub", "flNftMsg", "flPointsMsg", "flTreasuryHint", "flHistory", "flNftHeading", "flCollections"].forEach(function (id) { var e = document.getElementById(id); if (e) e.classList.add("f3d-hide"); });
-    var owned = $("flOwnedList"), nftWrap = $("f3dNftWrap"); if (owned && nftWrap) { owned.style.display = "flex"; nftWrap.appendChild(owned); }
-    // use the app's own wager input (#flAmount) so validation & flips read the same value
-    var realAmt = $("flAmount"), slot = $("f3dAmountSlot");
-    if (realAmt && slot) {
-      realAmt.type = "number"; realAmt.min = "1"; realAmt.inputMode = "numeric";
-      realAmt.className = ""; realAmt.style.width = "84px"; realAmt.style.textAlign = "center";
+    // Move the live reward-flow nodes into the new layout (listeners stay attached).
+    var wslot = $("f3dWalletSlot");
+    if (wslot) {
+      var wbox = document.createElement("div");
+      wbox.className = "fl-wallet";
+      [".wallet-row", "#flWalletMsg", "#flWalletWarn", ".stat-strip"].forEach(function (sel) {
+        var el = view.querySelector(sel);
+        if (el) { el.removeAttribute("style"); wbox.appendChild(el); }
+      });
+      wslot.appendChild(wbox);
+    }
+    var hist = $("flHistory");
+    var hslot = $("f3dHistorySlot");
+    if (hist && hslot) { hist.removeAttribute("style"); hslot.appendChild(hist); }
+    var owned = $("flOwnedList"), ownedCount = $("flOwnedCount"), nftWrap = $("f3dNftWrap");
+    if (owned && nftWrap) { owned.removeAttribute("style"); nftWrap.appendChild(owned); }
+    if (ownedCount && nftWrap) { ownedCount.removeAttribute("style"); nftWrap.appendChild(ownedCount); }
+    var realAmt = $("flAmount"), amtSlot = $("f3dAmountSlot");
+    if (realAmt && amtSlot) {
+      realAmt.type = "number"; realAmt.min = "1"; realAmt.step = "1"; realAmt.inputMode = "numeric";
+      realAmt.className = ""; realAmt.removeAttribute("style");
       realAmt.setAttribute("aria-label", "Wager");
       if (!realAmt.value || parseInt(realAmt.value, 10) > 1) realAmt.value = "1";
-      slot.replaceWith(realAmt);
+      amtSlot.replaceWith(realAmt);
+      realAmt.addEventListener("blur", function () {
+        var n = parseInt(realAmt.value, 10);
+        if (!isFinite(n) || n < 1) realAmt.value = "1";
+      });
     }
 
-    $("f3dBack").addEventListener("click", backToPick);
-    if ($("f3dMenu")) $("f3dMenu").addEventListener("click", openDrawer);
-    $("f3dClose").addEventListener("click", function () { if (window.__beliefFlip3D && window.__beliefFlip3D.close) window.__beliefFlip3D.close(); });
-    document.querySelectorAll(".f3d-mbtn").forEach(function (b) { b.addEventListener("click", function () { if (S.busy) return; setMode(b.getAttribute("data-mode")); }); });
+    // Hide the legacy flip UI + page header; only the single wheel hub stays visible.
+    Array.prototype.slice.call(view.children).forEach(function (c) {
+      if (c !== wrap && !c.contains(wrap)) c.style.display = "none";
+    });
+    var legacy = $("flipLegacy"); if (legacy) legacy.hidden = true;
+    ["flCoinWrap", "flNftCoinWrap", "flPtsOdds", "flPointsBtn", "flNftBtn", "flResult", "flResultSub", "flNftResult", "flNftResultSub", "flNftMsg", "flPointsMsg", "flTreasuryHint", "flNftHeading", "flCollections"].forEach(function (id) {
+      var e = $(id); if (e) e.classList.add("f3d-hide");
+    });
+
+    // Events
+    $("f3dBack").addEventListener("click", backToHub);
+    $("f3dSound").addEventListener("click", function () {
+      if (window.BeliefSound && typeof window.BeliefSound.toggle === "function") {
+        try { window.BeliefSound.toggle(); } catch (e) {}
+      } else {
+        S.sound = !S.sound;
+      }
+      refreshSoundBtn();
+    });
+    $("f3dHelp").addEventListener("click", function () { var p = $("f3dHelpPop"); if (p) p.classList.toggle("on"); });
+    $("f3dHelpClose").addEventListener("click", hideHelp);
+    $("f3dHelpPop").addEventListener("click", function (e) { if (e.target === this) hideHelp(); });
+    $("f3dPop").addEventListener("click", function (e) { if (e.target === this) hidePop(); });
+    document.querySelectorAll(".f3d-mbtn").forEach(function (b) {
+      b.addEventListener("click", function () { if (S.busy) return; setMode(b.getAttribute("data-mode")); });
+    });
     $("f3dGo").addEventListener("click", start);
-    $("f3dSound").addEventListener("click", function () { S.sound = !S.sound; this.classList.toggle("off", !S.sound); });
-    $("f3dVib").addEventListener("click", function () { S.vib = !S.vib; this.classList.toggle("off", !S.vib); });
+    ["f3dGateBtn", "f3dGateBtnW"].forEach(function (id) {
+      var b = $(id);
+      if (b) b.addEventListener("click", function () { var c = $("flConnectBtn"); if (c) c.click(); });
+    });
     $("f3dMinus").addEventListener("click", function () {
       var a = $("flAmount"); if (!a) return;
       var cur = parseInt(a.value, 10); if (!isFinite(cur)) cur = 1;
@@ -1467,7 +1074,7 @@
       var a = $("flAmount"); if (!a) return;
       var cur = parseInt(a.value, 10); if (!isFinite(cur) || cur < 0) cur = 0;
       var next = cur + 1;
-      var av = snapText("flAvailable");
+      var av = snap("flAvailable");
       if (/^\d+(\.\d+)?$/.test(av)) {
         var max = Math.floor(parseFloat(av));
         if (max > 0 && next > max) next = max;
@@ -1475,79 +1082,104 @@
       a.value = String(next);
       a.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var side = b.getAttribute("data-side");
-        document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (x) { x.classList.toggle("on", x === b); });
-        // Sync the app's picked side for both points and NFT modes.
-        try {
-          document.querySelectorAll('[data-side-group] [data-side="' + side + '"]').forEach(function (leg) { leg.click(); });
-        } catch (e) {}
-        S.coinSide = side === "tails" ? "tails" : "heads";
-        if (!S.busy) {
-          var c3 = $("f3dCoin3d");
-          if (c3) { c3.style.transition = "transform .35s cubic-bezier(.2,.8,.2,1)"; c3.style.transform = "rotateY(" + (S.coinSide === "tails" ? 180 : 0) + "deg)"; }
-        }
-        sfx.card(); vibrate(6);
-        msg(side === "tails" ? "Tails selected." : "Heads selected.", "ok");
-      });
+    wrap.querySelectorAll("[data-game]").forEach(function (b) {
+      b.addEventListener("click", function () { openGame("wheel"); });
     });
-    // Bind game cards once (openGame handles the coin side selector internally).
-    wrap.querySelectorAll("[data-game]").forEach(function (b) { b.addEventListener("click", function () { openGame(b.getAttribute("data-game")); }); });
-    wireDomCards();
-    wireDomBox();
-    buildArcSide();
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !S.game) return;
+      var hp = $("f3dHelpPop");
+      if (hp && hp.classList.contains("on")) { hideHelp(); return; }
+      var pp = $("f3dPop");
+      if (pp && pp.classList.contains("on")) { hidePop(); return; }
+      backToHub();
+    });
+
+    buildCountdown();
     initWalletSync();
+
+    // Balance / gate / sound sync
     try {
       ["flAvailable", "flEarned", "flNet"].forEach(function (id) {
         var el = $(id);
         if (el) new MutationObserver(paintBal).observe(el, { childList: true, characterData: true, subtree: true });
       });
-      setInterval(paintBal, 1500);
+      var _pill = $("flWalletPill");
+      if (_pill) new MutationObserver(updateGate).observe(_pill, { attributes: true, attributeFilter: ["hidden"], childList: true, characterData: true, subtree: true });
+      var _btn = $("flConnectBtn");
+      if (_btn) new MutationObserver(updateGate).observe(_btn, { attributes: true, attributeFilter: ["hidden", "style", "disabled"], childList: true, subtree: true });
     } catch (e) {}
-    watch();
-    // keep the gate notice in sync with the wallet connection
+    setInterval(function () { paintBal(); updateGate(); }, 1200);
+
+    // Suppress the site-wide result popup while the wheel overlay is open:
+    // the wheel shows its own BELIEF result card instead.
     try {
-      var _pill = document.getElementById("flWalletPill");
-      if (_pill) new MutationObserver(function () { if (walletConnected()) gateNote(false); }).observe(_pill, { attributes: true, attributeFilter: ["hidden"], childList: true, characterData: true, subtree: true });
-      var _btn = document.getElementById("flConnectBtn");
-      if (_btn) new MutationObserver(function () { if (walletConnected()) gateNote(false); }).observe(_btn, { attributes: true, attributeFilter: ["hidden", "style", "disabled"], childList: true, subtree: true });
+      if (window.BeliefPopup && !window.__f3dPopupWrapped) {
+        window.__f3dPopupWrapped = true;
+        var origShow = window.BeliefPopup.show;
+        window.BeliefPopup.show = function (opts) {
+          if (document.body.classList.contains("f3d-open")) {
+            try { if (window.BeliefPopup.hide) window.BeliefPopup.hide(); } catch (e) {}
+            return;
+          }
+          return origShow ? origShow.call(window.BeliefPopup, opts) : undefined;
+        };
+      }
     } catch (e) {}
-    window.__beliefFlip3D = { open: openGame, back: backToPick, close: backToPick };
-    // Route sync hooks used by app.js router.
+
+    setMode(S.mode, true);
+    paintBal();
+    updateGate();
+    refreshSoundBtn();
+
+    window.__beliefFlip3D = {
+      open: openGame,
+      back: backToHub,
+      close: backToHub,
+      spin: start,
+      setMode: setMode,
+      state: function () {
+        return {
+          game: S.game, mode: S.mode, busy: S.busy, angle: S.angle, landed: S.landed,
+          resolving: S.resolving, landing: S.landing, result: S.lastResult,
+          segments: S.segments.map(function (s) { return { t: s.t, v: s.v, art: s.art }; }),
+          popupOpen: !!($("f3dPop") && $("f3dPop").classList.contains("on"))
+        };
+      }
+    };
     window.__flipSetUrl = function (game, replace) {
-      try {
-        if (typeof window.__flipSetGameUrl === "function") window.__flipSetGameUrl(game, replace);
-      } catch (e) {}
+      try { if (typeof window.__flipSetGameUrl === "function") window.__flipSetGameUrl(game, replace); } catch (e) {}
     };
     window.__flipOpenFromRoute = function () {
       try {
+        if (!onFlipRoute()) { if (S.game) closeGame(true); return false; }
         var g = (typeof window.__flipGameFromLocation === "function") ? window.__flipGameFromLocation() : "";
-        if (g) {
-          // Open the game screen directly (wallet gate is shown inside the panel if needed).
-          openGame(g, { fromRoute: true });
-          return true;
-        }
-        if (S.game) backToPick();
+        if (g) { openGame("wheel", { fromRoute: true }); return true; }
+        if (S.game) closeGame(true);
       } catch (e) {}
       return false;
     };
-    window.__flipSyncRoute = function () { window.__flipOpenFromRoute(); };
+    window.__flipSyncRoute = function () {
+      try {
+        if (!onFlipRoute()) { if (S.game) closeGame(true); return; }
+        var g = (typeof window.__flipGameFromLocation === "function") ? window.__flipGameFromLocation() : "";
+        if (g) openGame("wheel", { fromRoute: true, fromPop: true });
+        else if (S.game) closeGame(true);
+      } catch (e) {}
+    };
   }
 
+  function buildCountdown() {
+    tickCountdown();
+    if (!S.countdownIv) S.countdownIv = setInterval(tickCountdown, 1000);
+  }
   function initRouteOpen() {
     try {
-      if (window.currentRoute === "flip" || (typeof window.__flipGameFromLocation === "function" && window.__flipGameFromLocation())) {
-        window.__flipOpenFromRoute && window.__flipOpenFromRoute();
+      if (onFlipRoute() || (typeof window.__flipGameFromLocation === "function" && window.__flipGameFromLocation())) {
+        if (window.__flipOpenFromRoute) window.__flipOpenFromRoute();
       }
     } catch (e) {}
   }
+
   document.addEventListener("DOMContentLoaded", function () { build(); initRouteOpen(); });
   if (document.readyState !== "loading") { build(); initRouteOpen(); }
-
-  window.addEventListener("hashchange", function () {
-    try { if (S.game) backToPick(); } catch (e) {}
-    try { document.body.classList.remove("f3d-open", "drawer-open"); } catch (e2) {}
-    setTimeout(function () { var d = $("f3d"); if (d) d.style.display = ""; build(); }, 60);
-  });
 })();
