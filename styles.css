@@ -209,7 +209,7 @@ section{position:relative}
 
 /* ---------- stats band ---------- */
 .stats{background:var(--paper-2);border-bottom:1px solid var(--line)}
-.stats-in{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:var(--line-soft)}
+.stats-in{display:grid;grid-template-columns:repeat(6,1fr);gap:1px;background:var(--line-soft)}
 .stat{background:var(--paper-2);padding:26px clamp(10px,2vw,26px);text-align:center}
 .stat b{display:block;font-family:var(--display);font-size:clamp(28px,3.4vw,42px);font-weight:600;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .stat span{display:block;margin-top:9px;font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
@@ -765,56 +765,80 @@ td.time{font-family:var(--mono);font-size:10.5px;color:var(--muted);white-space:
 
 
 /* ---------- Cloudflare Turnstile human-verification gate ---------- */
-html.belief-gate-locked, html.belief-gate-locked body{overflow:hidden!important}
-html.belief-gate-locked body > *:not(#turnstileGate):not(script){pointer-events:none!important;user-select:none!important}
+html.belief-gate-open{overflow:hidden!important}
+html.belief-gate-open body > *:not(#turnstileGate):not(script){filter:blur(4px) saturate(.98);-webkit-filter:blur(4px) saturate(.98);pointer-events:none!important;user-select:none!important;transition:filter .18s ease}
 #turnstileGate{
   position:fixed;inset:0;z-index:2147483647;
   display:flex;align-items:center;justify-content:center;
-  padding:24px;background:#0b0b0c;color:#e8e8ea;
+  padding:24px;background:rgba(10,13,12,.38);color:var(--ink,#121A17);
+  -webkit-backdrop-filter:blur(7px) saturate(1.02);backdrop-filter:blur(7px) saturate(1.02);
   font-family:"DM Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   overflow-y:auto;overscroll-behavior:contain;
-  transition:opacity .35s ease,visibility .35s ease;
+  transition:opacity .18s ease,visibility .18s ease;
 }
-#turnstileGate.ts-gate-hide{opacity:0;visibility:hidden;pointer-events:none}
+#turnstileGate[hidden],#turnstileGate.ts-gate-hide{display:none!important}
 #turnstileGate .ts-card{
-  width:100%;max-width:460px;background:#161618;
-  border:1px solid rgba(255,255,255,.09);border-radius:12px;
-  padding:34px 30px 26px;text-align:center;
-  box-shadow:0 24px 80px rgba(0,0,0,.55);
+  width:100%;max-width:420px;background:var(--paper,#F6F1E6);color:var(--ink,#121A17);
+  border:1px solid var(--line,rgba(23,19,15,.14));border-radius:20px;
+  padding:28px 26px 22px;text-align:center;
+  box-shadow:0 30px 80px -28px rgba(0,0,0,.55);
+  transform:translateY(8px) scale(.985);transition:transform .18s cubic-bezier(.22,.9,.28,1);
 }
+#turnstileGate.ts-gate-in .ts-card{transform:none}
 #turnstileGate .ts-spinner{
-  width:34px;height:34px;margin:0 auto 20px;border-radius:50%;
-  border:3px solid rgba(255,255,255,.14);border-top-color:#f38020;
+  width:30px;height:30px;margin:0 auto 16px;border-radius:50%;
+  border:3px solid rgba(23,19,15,.12);border-top-color:var(--sienna,#B9532A);
   animation:tsSpin .8s linear infinite;
 }
 @keyframes tsSpin{to{transform:rotate(360deg)}}
 #turnstileGate h1{
-  margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:600;
-  letter-spacing:-.01em;color:#f4f4f5;
+  margin:0 0 8px;font-family:var(--display,"Playfair Display",Georgia,serif);
+  font-size:23px;line-height:1.2;font-weight:700;letter-spacing:-.01em;color:var(--ink,#121A17);
 }
 #turnstileGate .ts-sub{
-  margin:0 auto;max-width:360px;font-size:13.5px;line-height:1.55;
-  color:#a1a1aa;
+  margin:0 auto;max-width:340px;font-size:13px;line-height:1.5;
+  color:var(--ink-soft,#46514A);
 }
 #turnstileGate .ts-widget-wrap{
-  margin:24px auto 0;min-height:65px;display:flex;
+  margin:18px auto 0;min-height:65px;display:flex;
   align-items:center;justify-content:center;
 }
 #turnstileGate .ts-status{
-  margin:14px 0 0;min-height:18px;font-size:12.5px;line-height:1.45;
-  color:#a1a1aa;
+  margin:12px 0 0;min-height:18px;font-size:12.5px;line-height:1.45;
+  color:var(--muted,#6b746f);
 }
-#turnstileGate .ts-status.ts-error{color:#fca5a5}
+#turnstileGate .ts-status.ts-error{color:#b4321f}
 #turnstileGate .ts-brand{
-  margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07);
-  font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#71717a;
+  margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft,rgba(23,19,15,.09));
+  font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#6b746f);
 }
 @media (max-width:480px){
-  #turnstileGate .ts-card{padding:28px 18px 22px}
-  #turnstileGate h1{font-size:19px}
+  #turnstileGate .ts-card{padding:24px 18px 20px;border-radius:16px}
+  #turnstileGate h1{font-size:20px}
 }
-
-
+@media (prefers-reduced-motion:reduce){
+  #turnstileGate,#turnstileGate .ts-card,html.belief-gate-open body > *:not(#turnstileGate):not(script){transition:none!important}
+}
+/* Claim-spot popup flow */
+#claimSpotModal[hidden]{display:none!important}
+.cs-modal{position:relative;max-width:500px}
+.cs-modal .cs-close{position:absolute;top:10px;right:12px;width:32px;height:32px;border-radius:50%;border:1px solid var(--line,rgba(23,19,15,.14));background:transparent;cursor:pointer;font-size:13px;color:var(--ink-soft,#46514A)}
+.cs-modal .eyebrow{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--sienna-deep,#8E3D1D)}
+.cs-modal h3{font-family:var(--display,"Playfair Display",serif);font-size:24px;font-weight:700;margin:8px 0 4px}
+.cs-modal .mc-sub{font-size:13px;line-height:1.5;color:#4d5853;margin:0 0 14px}
+.cs-modal .tasks{margin-top:10px;border-top:1px solid rgba(23,19,15,.1)}
+.cs-modal .task{display:flex;gap:10px;padding:11px 0;border-bottom:1px solid rgba(23,19,15,.08)}
+.cs-modal .task:last-child{border-bottom:0}
+.cs-modal .task .num{width:24px;height:24px;border-radius:50%;border:1px solid rgba(23,19,15,.18);display:grid;place-items:center;font-family:var(--mono);font-size:10.5px;flex:0 0 auto}
+.cs-modal .task.done .num{background:var(--ok,#3f7a4e);border-color:var(--ok,#3f7a4e);color:#fff}
+.cs-modal .task h4{font-size:14px;font-weight:600;margin:0 0 4px;line-height:1.35}
+.cs-modal .task .row{margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cs-modal .task .chip{padding:6px 10px;font-size:11.5px}
+.cs-modal .task label{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer}
+.cs-modal .task input[type=checkbox]{width:15px;height:15px;accent-color:var(--sienna,#B9532A)}
+.cs-modal .req-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(23,19,15,.08);font-size:13px}
+.cs-modal .req-row .rv{font-family:var(--mono);font-size:11px;color:#4d5853}
+.cs-modal .req-row .rv.free{color:var(--ok,#3f7a4e);font-weight:600}
 /* ============================================================
    APP SHELL — compact top header, live ticker, bottom tab bar
    ============================================================ */
