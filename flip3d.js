@@ -331,9 +331,10 @@
     + 'body.f3d-open{overflow:hidden!important;height:100dvh;max-height:100dvh;overscroll-behavior:none}'
     + 'body.f3d-open .nav,body.f3d-open .ticker,body.f3d-open .bnav,body.f3d-open .foot{display:none!important}'
     + 'body.f3d-open #view-flip{padding-top:0!important;min-height:100dvh!important}'
-    + '.f3d-game.on{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-em:#2F5CFF;--f-em2:#5B9BFF;--f-txt:#EAF1FF;--f-mut:#8FA3C8;position:fixed!important;inset:0!important;z-index:9999!important;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden!important;display:grid!important;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) auto auto auto auto auto;grid-template-areas:"bar bar" "stage side" "mode side" "hint side" "ctrl side" "msg side" "tools side";column-gap:16px;align-content:stretch;align-items:start;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-radius:0;font-family:var(--body)}'
+    + '.f3d-game.on{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-em:#2F5CFF;--f-em2:#5B9BFF;--f-txt:#EAF1FF;--f-mut:#8FA3C8;position:fixed!important;inset:0!important;z-index:9999!important;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden!important;display:grid!important;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) auto auto auto auto auto;grid-template-areas:"bar bar" "stage side" "mode side" "hint side" "ctrl side" "msg side" "tools side";column-gap:16px;align-content:stretch;align-items:stretch;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-radius:0;font-family:var(--body)}'
     + '.f3d-game.on .f3d-bar{grid-area:bar;flex:0 0 auto;margin:0;min-height:34px}'
-    + '.f3d-game.on .f3d-stage{grid-area:stage;height:auto!important;min-height:0!important;max-height:none!important;width:100%;overflow:hidden}'
+    + '.f3d-game.on .f3d-stage{grid-area:stage;align-self:stretch;height:auto!important;min-height:0!important;max-height:none!important;width:100%;overflow:hidden}'
+    + '.f3d-game.on,.f3d-game.on *{box-sizing:border-box}'
     + '.f3d-game.on .f3d-mode{grid-area:mode;flex:0 0 auto;margin-top:8px}'
     + '.f3d-game.on .f3d-hint{grid-area:hint;flex:0 0 auto;margin-top:4px;font-size:13px}'
     + '.f3d-game.on .f3d-hint small{font-size:10.5px}'
@@ -350,7 +351,7 @@
     + '@media(max-width:900px){'
     + '  .f3d-game.on{display:flex!important;flex-direction:column;align-items:stretch;gap:5px;overflow:hidden!important;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}'
     + '  .f3d-game.on .f3d-arcside{display:none!important}'
-    + '  .f3d-game.on .f3d-stage{flex:1 1 auto;min-height:0!important;height:auto!important;max-height:none!important}'
+    + '  .f3d-game.on .f3d-stage{flex:1 1 0;min-height:0!important;height:auto!important;max-height:none!important;align-self:stretch}'
     + '  .f3d-game.on .f3d-bar,.f3d-game.on .f3d-mode,.f3d-game.on .f3d-hint,.f3d-game.on .f3d-ctrl,.f3d-game.on .f3d-msg,.f3d-game.on .f3d-tools{flex:0 0 auto}'
     + '  .f3d-game.on .f3d-mode{margin-top:4px;gap:6px}'
     + '  .f3d-game.on .f3d-mbtn{padding:6px 11px;font-size:11px;min-height:30px}'
@@ -413,6 +414,8 @@
 
   function walletConnected() {
     try {
+      var a = window.BeliefWallet && window.BeliefWallet.getAccount && window.BeliefWallet.getAccount();
+      if (a) return true;
       var pill = document.getElementById("flWalletPill");
       if (pill && !pill.hidden && (pill.textContent || "").trim().length > 0) return true;
       var nb = document.getElementById("navWalletBtn");
@@ -868,6 +871,7 @@
   function loadScene(g) {
     var stage = $("f3dStage"); if (!stage) return;
     hideResult();
+    S.result = null;
     var dom = $("f3dDomCards"), dreel = $("f3dDomReel"), dbox = $("f3dDomBox");
     if (dom) dom.classList.toggle("on", g === "cards");
     if (dreel) dreel.classList.toggle("on", g === "reel");
@@ -1341,7 +1345,6 @@
       slot.replaceWith(realAmt);
     }
 
-    wrap.querySelectorAll("[data-game]").forEach(function (b) { b.addEventListener("click", function () { openGame(b.getAttribute("data-game")); }); });
     $("f3dBack").addEventListener("click", backToPick);
     if ($("f3dMenu")) $("f3dMenu").addEventListener("click", openDrawer);
     $("f3dClose").addEventListener("click", function () { if (window.__beliefFlip3D && window.__beliefFlip3D.close) window.__beliefFlip3D.close(); });
@@ -1363,10 +1366,8 @@
         msg(side === "tails" ? "Tails selected." : "Heads selected.", "ok");
       });
     });
-    // show heads/tails only for the coin game
-    var _open = openGame;
-    openGame = function (g) { _open(g); var cs = $("f3dCoinSide"); if (cs) cs.style.display = g === "coin" ? "flex" : "none"; };
-    wrap.querySelectorAll("[data-game]").forEach(function (b) { b.onclick = null; b.addEventListener("click", function () { openGame(b.getAttribute("data-game")); }); });
+    // Bind game cards once (openGame handles the coin side selector internally).
+    wrap.querySelectorAll("[data-game]").forEach(function (b) { b.addEventListener("click", function () { openGame(b.getAttribute("data-game")); }); });
     wireDomCards();
     wireDomBox();
     buildArcSide();
