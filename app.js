@@ -1342,7 +1342,7 @@ function beliefSheetLinkMissingAction(res, err) {
   return /unknown action|invalid action|unsupported action|unrecognized action|action.*(?:not|un).*(?:found|recognized|supported|implemented)|createwalletsheet|not implemented/.test(raw);
 }
 function beliefSheetMissingActionMessage(raw) {
-  var hint = "Google Sheets link export needs the backend update — see apps-script-export-sheet.gs. Paste the new createWalletSheet function and its one-line doPost router addition into your Apps Script project, deploy a new version, then try again. CSV export still works in the meantime.";
+  var hint = "The Google Sheets function is not set up yet on the backend. Paste apps-script-export-sheet.gs into Apps Script (add the new createWalletSheet function and the one-line doPost router entry), deploy a new version, then try again. CSV export still works in the meantime.";
   return hint + (raw ? " (Backend said: " + raw + ")" : "");
 }
 async function beliefCreateWalletSheet(payload) {
@@ -1371,23 +1371,28 @@ function beliefShowSheetLink(el, url, message) {
   var safe = beliefSheetUrlSafe(url);
   el.className = "msg show ok";
   el.innerHTML = "";
+  el.removeAttribute("data-sheet-url");
   if (!safe) { el.textContent = "The backend did not return a valid Google Sheets link."; el.className = "msg show err"; return; }
   el.setAttribute("data-sheet-url", safe);
-  var span = document.createElement("span");
-  span.textContent = String(message || "Google Sheet ready:") + " ";
-  el.appendChild(span);
+  var box = document.createElement("div");
+  box.style.cssText = "padding:12px 14px;border:1px solid rgba(0,0,0,.12);border-radius:12px;background:rgba(0,0,0,.02);text-align:left";
+  var head = document.createElement("div");
+  head.style.cssText = "font-size:12.5px;font-weight:700;margin-bottom:8px";
+  head.textContent = String(message || "Google Sheet ready:").replace(/:\s*$/, "");
+  box.appendChild(head);
+  var row = document.createElement("div");
+  row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center";
   var a = document.createElement("a");
   a.href = safe;
   a.target = "_blank";
   a.rel = "noopener noreferrer";
-  a.textContent = "Open Google Sheet ↗";
-  a.style.cssText = "text-decoration:underline;font-weight:700";
-  el.appendChild(a);
+  a.textContent = safe;
+  a.style.cssText = "font-size:12.5px;font-weight:600;word-break:break-all;flex:1 1 220px;text-decoration:underline";
+  row.appendChild(a);
   var btn = document.createElement("button");
   btn.type = "button";
   btn.className = "btn btn-ghost btn-sm";
   btn.textContent = "Copy link";
-  btn.style.cssText = "margin-left:8px;padding:2px 8px;min-height:24px;font-size:11px";
   btn.addEventListener("click", function () {
     var done = function () { btn.textContent = "Copied!"; setTimeout(function () { btn.textContent = "Copy link"; }, 1200); };
     var fallback = function () { try { window.prompt("Copy Google Sheets link:", safe); } catch (e) {} };
@@ -1400,14 +1405,37 @@ function beliefShowSheetLink(el, url, message) {
     } catch (e) {}
     fallback();
   });
-  el.appendChild(btn);
+  row.appendChild(btn);
+  box.appendChild(row);
+  var note = document.createElement("div");
+  note.className = "copy-hint";
+  note.style.marginTop = "8px";
+  note.textContent = "Anyone with the link can view";
+  box.appendChild(note);
+  el.appendChild(box);
 }
-function beliefShowSheetError(el, err) {
-  var msg = String((err && err.message) || err || "Couldn’t create the Google Sheet.");
+function beliefShowSheetError(el, err, onCsv) {
+  var raw = String((err && err.message) || err || "Couldn’t create the Google Sheet.").trim();
+  var hint = "The Google Sheets function is not set up yet on the backend. Paste apps-script-export-sheet.gs into Apps Script (add the new createWalletSheet function and the one-line doPost router entry), deploy a new version, then try again.";
+  var msg = raw.indexOf("not set up yet on the backend") !== -1 ? raw : hint + (raw ? " (" + raw + ")" : "");
   if (!el) return msg;
   el.className = "msg show err";
-  el.textContent = msg;
+  el.innerHTML = "";
   el.removeAttribute("data-sheet-url");
+  var t = document.createElement("div");
+  t.textContent = msg;
+  el.appendChild(t);
+  if (typeof onCsv === "function") {
+    var row = document.createElement("div");
+    row.style.marginTop = "10px";
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-dark btn-sm";
+    b.textContent = "Download CSV instead";
+    b.addEventListener("click", onCsv);
+    row.appendChild(b);
+    el.appendChild(row);
+  }
   return msg;
 }
 
@@ -9202,7 +9230,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const res = await beliefCreateWalletSheet(out.payload);
       beliefShowSheetLink(msgEl, res.url, "Created Google Sheet with " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " (" + out.category + ", " + out.statusLabel + "):");
     } catch (e) {
-      const msg = beliefShowSheetError(msgEl, e);
+      const msg = beliefShowSheetError(msgEl, e, adExportCsv);
       if (!msgEl) { try { adMsg(msg, "err"); } catch (e2) {} }
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = prevText || "Get Google Sheets link"; }
@@ -11107,8 +11135,14 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         beliefShowSheetLink(msgEl, res.url, "Created Google Sheet with " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " (" + out.category + ", " + out.statusLabel + "):");
       }
     } catch (e) {
-      const msg = String((e && e.message) || "Couldn’t export wallets.");
-      if (msgEl) { msgEl.className = "msg show err"; msgEl.textContent = msg; msgEl.removeAttribute("data-sheet-url"); }
+      if (String(format).toLowerCase() === "csv") {
+        const msg = String((e && e.message) || "Couldn’t export wallets.");
+        if (msgEl) { msgEl.className = "msg show err"; msgEl.textContent = msg; msgEl.removeAttribute("data-sheet-url"); }
+      } else {
+        beliefShowSheetError(msgEl, e, function () {
+          mgrExportForCampaign(campaignId, "csv", opts);
+        });
+      }
     } finally {
       btnIds.forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = false; });
     }
@@ -11135,7 +11169,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const res = await beliefCreateWalletSheet(out.payload);
       beliefShowSheetLink(m, res.url, "Created Google Sheet with " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " (" + out.category + ", " + out.statusLabel + "):");
     } catch (e) {
-      beliefShowSheetError(m, e);
+      beliefShowSheetError(m, e, exportClaimsCsv);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = prevText || "Get Google Sheets link"; }
     }
