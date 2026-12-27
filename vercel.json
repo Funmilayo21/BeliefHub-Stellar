@@ -306,6 +306,10 @@
   ],
   "rewrites": [
     {
+      "source": "/flip/:game",
+      "destination": "/api/page?p=flip"
+    },
+    {
       "source": "/c/:slug",
       "destination": "/api/campaign?slug=:slug"
     },
