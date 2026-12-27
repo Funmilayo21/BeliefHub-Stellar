@@ -2276,6 +2276,7 @@ function _legacyHashTarget() {
     try { return { route: "campaign", slug: decodeURIComponent(s).trim() }; } catch (e) { return { route: "campaign", slug: s.trim() }; }
   }
   const clean = h.split("?")[0];
+  if (clean.indexOf("flip/") === 0) return { route: "flip", slug: "" };
   if (ROUTES.indexOf(clean) >= 0) return { route: clean, slug: "" };
   return null;
 }
@@ -2287,16 +2288,55 @@ function campaignSlugFromHash() {
   return (lg && lg.route === "campaign") ? lg.slug : "";
 }
 
+/* Per-game URLs: /flip/coin-toss, /flip/flip-your-luck, /flip/mystery-box, /flip/card-pick */
+const FLIP_GAME_SLUGS = { coin: "coin-toss", reel: "flip-your-luck", box: "mystery-box", cards: "card-pick" };
+const FLIP_SLUG_GAMES = { "coin-toss": "coin", "coin": "coin", "flip-your-luck": "reel", "reel": "reel", "mystery-box": "box", "box": "box", "card-pick": "cards", "cards": "cards" };
+function flipSlugForGame(game) { return FLIP_GAME_SLUGS[game] || ""; }
+function flipGameFromPath(pathname) {
+  const seg = String(pathname || location.pathname || "").replace(/^\/+|\/+$/g, "").toLowerCase();
+  const m = /^flip\/([^\/?#]+)/.exec(seg);
+  if (!m) return "";
+  const raw = m[1];
+  try { return FLIP_SLUG_GAMES[decodeURIComponent(raw)] || ""; } catch (e) { return FLIP_SLUG_GAMES[raw] || ""; }
+}
+function flipGameFromLocation() {
+  const g = flipGameFromPath(location.pathname);
+  if (g) return g;
+  const h = String(location.hash || "").replace(/^#/, "");
+  const m = /^flip\/([^\/?#]+)/.exec(h.toLowerCase());
+  if (m) return FLIP_SLUG_GAMES[m[1]] || "";
+  return "";
+}
+function setFlipGameUrl(game, replace) {
+  try {
+    const slug = flipSlugForGame(game);
+    const target = slug ? "/flip/" + slug : "/flip";
+    if ((location.pathname + location.search + location.hash) === target) return;
+    if (replace) history.replaceState({ flipGame: game || "" }, "", target);
+    else history.pushState({ flipGame: game || "" }, "", target);
+  } catch (e) {}
+}
+
+try {
+  window.__flipSetGameUrl = setFlipGameUrl;
+  window.__flipGameFromLocation = flipGameFromLocation;
+  window.__flipSlugForGame = flipSlugForGame;
+} catch (e) {}
+
 function routeFromHash() {
   const seg = String(location.pathname || "/").replace(/^\/+|\/+$/g, "").toLowerCase();
   if (seg.indexOf("c/") === 0) return "campaign";
+  if (seg.indexOf("flip/") === 0) return "flip";
   if (ROUTES.indexOf(seg) >= 0) return seg;
   const lg = _legacyHashTarget();
-  return lg ? lg.route : "home";
+  if (lg) return lg.route;
+  if (/^flip\//.test(String(location.hash || "").replace(/^#/, "").toLowerCase())) return "flip";
+  return "home";
 }
 
 function pathForRoute(route, slug) {
   if (route === "campaign") return "/c/" + encodeURIComponent(slug || "");
+  if (route === "flip" && slug) return "/flip/" + encodeURIComponent(slug);
   if (!route || route === "home") return "/";
   return "/" + route;
 }
@@ -2304,7 +2344,11 @@ function pathForRoute(route, slug) {
 /* Rewrite old #hash URLs (and /home) to the clean path without reloading. */
 function normalizeUrl(route, slug) {
   try {
-    const want = pathForRoute(route, slug || campaignSlugFromHash());
+    let want = pathForRoute(route, slug || campaignSlugFromHash());
+    if (route === "flip" && !slug) {
+      const g = flipGameFromLocation();
+      if (g) want = pathForRoute("flip", flipSlugForGame(g));
+    }
     const search = location.search || "";
     const cur = location.pathname + search + location.hash;
     const keepQuery = (route === "manager" || route === "announcements" || route === "claim" || route === "campaign");
@@ -2406,8 +2450,13 @@ function onRouteChange() {
   const changed = route !== currentRoute;
   currentRoute = route;
   if (route === "campaign") normalizeUrl("campaign", campaignSlugFromHash());
+  else if (route === "flip") {
+    const g = flipGameFromLocation();
+    normalizeUrl("flip", g ? flipSlugForGame(g) : "");
+  }
   else if (lg || route !== "home") normalizeUrl(route);
   paintRoute(route);
+  try { if (typeof window.__flipSyncRoute === "function") window.__flipSyncRoute(); } catch (e) {}
   if (lg || route === "campaign") {
     if (changed) window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   } else if (route !== "home") {
@@ -2438,9 +2487,10 @@ window.addEventListener("popstate", function () {
 function setUrlHash(id) {
   // Route ids become clean paths; anything else stays an in-page hash anchor.
   try {
-    if (ROUTES.indexOf(id) >= 0 || String(id).indexOf("c/") === 0) {
+    if (ROUTES.indexOf(id) >= 0 || String(id).indexOf("c/") === 0 || String(id).indexOf("flip/") === 0) {
       const isC = String(id).indexOf("c/") === 0;
-      const target = isC ? "/c/" + encodeURIComponent(id.slice(2)) : pathForRoute(id);
+      const isFG = String(id).indexOf("flip/") === 0;
+      const target = isC ? "/c/" + encodeURIComponent(id.slice(2)) : isFG ? "/flip/" + id.slice(5) : pathForRoute(id);
       const cur = location.pathname + (location.search || "") + location.hash;
       if (cur !== target) history.pushState(null, "", target);
       return;
@@ -2450,12 +2500,18 @@ function setUrlHash(id) {
   } catch (err) { /* ignore */ }
 }
 function navigateTo(id) {
-  if (ROUTES.indexOf(id) >= 0 || String(id).indexOf("c/") === 0) {
-    const route = String(id).indexOf("c/") === 0 ? "campaign" : id;
+  if (ROUTES.indexOf(id) >= 0 || String(id).indexOf("c/") === 0 || String(id).indexOf("flip/") === 0) {
+    const isCamp = String(id).indexOf("c/") === 0;
+    const isFlipGame = String(id).indexOf("flip/") === 0;
+    const route = isCamp ? "campaign" : isFlipGame ? "flip" : id;
     const changed = currentRoute !== route;
     currentRoute = route;
     try {
-      if (String(id).indexOf("c/") === 0) history.pushState(null, "", "/c/" + encodeURIComponent(id.slice(2)));
+      if (isCamp) history.pushState(null, "", "/c/" + encodeURIComponent(id.slice(2)));
+      else if (isFlipGame) {
+        const g = flipGameFromPath(id);
+        history.pushState({ flipGame: g || "" }, "", g ? "/flip/" + flipSlugForGame(g) : "/flip");
+      }
       else if (id === "home") history.pushState(null, "", "/");
       else history.pushState(null, "", pathForRoute(id));
     } catch (e) {}
@@ -2480,10 +2536,11 @@ document.addEventListener("click", (e) => {
     const href = pa.getAttribute("href") || "";
     let path = href.split("?")[0].split("#")[0];
     const seg = path.replace(/^\/+|\/+$/g, "");
-    if (path === "/" || ROUTES.indexOf(seg) >= 0 || seg.indexOf("c/") === 0) {
+    if (path === "/" || ROUTES.indexOf(seg) >= 0 || seg.indexOf("c/") === 0 || seg.indexOf("flip/") === 0) {
       e.preventDefault();
       const q = href.indexOf("?") >= 0 ? href.slice(href.indexOf("?")) : "";
       if (seg.indexOf("c/") === 0) navigateTo("c/" + decodeURIComponent(seg.slice(2)));
+      else if (seg.indexOf("flip/") === 0) navigateTo("flip/" + seg.slice(5));
       else navigateTo(seg || "home");
       if (q) { try { history.replaceState(null, "", (seg.indexOf("c/") === 0 ? "/c/" + seg.slice(2) : (seg ? "/" + seg : "/")) + q); } catch (e2) {} }
       return;
@@ -12701,6 +12758,10 @@ function beliefSpotFullHtml(project, avail) {
 })();
 currentRoute = routeFromHash();
 if (currentRoute === "campaign") normalizeUrl("campaign", campaignSlugFromHash());
+else if (currentRoute === "flip") {
+  const _fg = flipGameFromLocation();
+  normalizeUrl("flip", _fg ? flipSlugForGame(_fg) : "");
+}
 else if (_legacyHashTarget() || currentRoute !== "home") normalizeUrl(currentRoute);
 paintRoute(currentRoute);
 if (/^#discord=/.test(location.hash || "") || /[?&]discord=/.test(location.search || "")) {
