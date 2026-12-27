@@ -618,6 +618,26 @@ async function fetchBalanceRpc(addr, contract) {
   // WalletConnect QR modal (2.21.x requires @reown/appkit and fails).
   const WC_UMD_URL = "https://cdn.jsdelivr.net/npm/@walletconnect/ethereum-provider@2.11.3/dist/index.umd.js";
   const LS_LAST_WALLET = "belief_last_wallet_v1";
+  const LS_LAST_ACCOUNT = "belief_last_account_v1";
+  const LS_MANUAL_DISC = "belief_wallet_manual_disconnect_v1";
+  function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function withTimeout(promise, ms, message) {
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message || "Wallet request timed out. Open your wallet app and try again.")), ms || 90000);
+    });
+    return Promise.race([Promise.resolve(promise), timeout]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+  function friendlyWalletError(err) {
+    const code = err && (err.code != null ? err.code : (err.data && err.data.originalError && err.data.originalError.code));
+    const raw = String((err && (err.message || err.reason)) || "");
+    if (code === 4001 || /user rejected|user denied|rejected the request|denied/i.test(raw)) return new Error("Wallet connection was cancelled in your wallet.");
+    if (code === -32002 || /already pending|already processing/i.test(raw)) return new Error("A wallet request is already open — check your wallet extension or app and approve it.");
+    if (code === 4900 || /disconnected/i.test(raw)) return new Error("Wallet is disconnected. Unlock your wallet and try again.");
+    if (/no browser wallet|No wallet available/i.test(raw)) return new Error("No browser wallet detected. Open this page in MetaMask / Rabby / Trust wallet browser or use WalletConnect.");
+    return new Error(raw || "Couldn’t connect your wallet. Please try again.");
+  }
   const listeners = { accountsChanged: [], chainChanged: [], disconnect: [], connect: [], providersChanged: [] };
   const discovered = new Map();
   const wired = new WeakSet();
@@ -625,7 +645,10 @@ async function fetchBalanceRpc(addr, contract) {
   let activeMeta = null;
   let account = null;
   let chainId = null;
-  let manualDisconnected = false;
+  let manualDisconnected = lsGet(LS_MANUAL_DISC) === "1";
+  let connectInFlight = null;
+  let restoreInFlight = null;
+  let restoreDone = false;
   let wcProvider = null;
   let wcAdapter = null;
   let wcInitPromise = null;
@@ -698,7 +721,16 @@ async function fetchBalanceRpc(addr, contract) {
     const next = a || null;
     const changed = String(next || "").toLowerCase() !== String(account || "").toLowerCase();
     account = next;
+    if (next) lsSet(LS_LAST_ACCOUNT, next);
+    else if (changed) lsSet(LS_LAST_ACCOUNT, null);
     if (shouldEmit && (changed || next)) emit("accountsChanged", account ? [account] : []);
+  }
+  async function syncChain(provider) {
+    if (!isUsableProvider(provider)) return;
+    try {
+      const cid = await withTimeout(provider.request({ method: "eth_chainId" }), 4000, "Chain check timed out");
+      if (cid) { chainId = cid; emit("chainChanged", cid); }
+    } catch (e) {}
   }
   function setActive(provider, meta) {
     activeProvider = provider;
@@ -723,15 +755,16 @@ async function fetchBalanceRpc(addr, contract) {
       type: "injected"
     });
     emit("providersChanged");
-    // If this is the first wallet to appear (some wallets only announce via EIP-6963),
-    // restore an already-authorized account without waiting for a click.
-    if (!activeProvider && !account) {
+    // Some wallets only announce via EIP-6963 — silently restore an already
+    // authorized account as soon as they appear (never prompts).
+    if (!account && !manualDisconnected) {
       try {
         Promise.resolve(d.provider.request({ method: "eth_accounts" })).then((accts) => {
           if (!activeProvider && !account && accts && accts[0]) {
             const meta = discovered.get(key);
             setActive(d.provider, meta);
             setAccount(accts[0], true);
+            syncChain(d.provider);
           }
         }).catch(() => {});
       } catch (e) {}
@@ -825,22 +858,31 @@ async function fetchBalanceRpc(addr, contract) {
   }
 
   async function connect(provider, meta) {
-    if (!isUsableProvider(provider)) throw new Error("No wallet available.");
-    manualDisconnected = false;
-    const accts = await provider.request({ method: "eth_requestAccounts" });
-    const acct = accts && accts[0] ? accts[0] : null;
-    if (!acct) throw new Error("No account returned.");
-    setActive(provider, meta);
-    setAccount(acct, true);
-    try {
-      const cid = await provider.request({ method: "eth_chainId" });
-      if (cid) { chainId = cid; emit("chainChanged", cid); }
-    } catch (e) {}
-    return acct;
+    if (!isUsableProvider(provider)) throw friendlyWalletError(new Error("No wallet available."));
+    if (connectInFlight) return connectInFlight;
+    const _connectPromise = (async () => {
+      try {
+        const accts = await withTimeout(provider.request({ method: "eth_requestAccounts" }), 120000, "Wallet connection timed out. Open your wallet app, approve the connection and try again.");
+        const acct = accts && accts[0] ? accts[0] : null;
+        if (!acct) throw new Error("No account returned. Unlock your wallet and try again.");
+        manualDisconnected = false;
+        lsSet(LS_MANUAL_DISC, null);
+        setActive(provider, meta);
+        setAccount(acct, true);
+        await syncChain(provider);
+        restoreDone = true;
+        return acct;
+      } catch (err) {
+        throw friendlyWalletError(err);
+      }
+    })();
+    connectInFlight = _connectPromise;
+    _connectPromise.then(() => { if (connectInFlight === _connectPromise) connectInFlight = null; }, () => { if (connectInFlight === _connectPromise) connectInFlight = null; });
+    return _connectPromise;
   }
   async function connectInjected() {
     const e = detectInjected();
-    if (!e) throw new Error("No browser wallet detected. Open this page in MetaMask / Rabby / Trust wallet browser.");
+    if (!e) throw friendlyWalletError(new Error("No browser wallet detected. Open this page in MetaMask / Rabby / Trust wallet browser."));
     return connect(e.provider, e);
   }
   async function connectWalletConnect(onStatus) {
@@ -862,9 +904,13 @@ async function fetchBalanceRpc(addr, contract) {
       } catch (e) {}
     }
     manualDisconnected = true;
+    lsSet(LS_MANUAL_DISC, "1");
     activeProvider = null;
     activeMeta = null;
-    setAccount(null, true);
+    chainId = null;
+    account = null;
+    lsSet(LS_LAST_ACCOUNT, null);
+    emit("accountsChanged", []);
     emit("disconnect", null);
   }
   function getProvider() {
@@ -877,22 +923,75 @@ async function fetchBalanceRpc(addr, contract) {
   function getAccount() { return account; }
   function getMeta() { return activeMeta; }
   function restore() {
-    return (async () => {
-      if (manualDisconnected) return null;
-      const e = detectInjected();
-      if (!e || !isUsableProvider(e.provider)) return null;
-      wire(e.provider);
-      try {
-        const accts = await e.provider.request({ method: "eth_accounts" });
-        if (accts && accts[0]) {
-          setActive(e.provider, e);
-          setAccount(accts[0], true);
-          return accts[0];
+    if (manualDisconnected) return Promise.resolve(null);
+    if (account && activeProvider) return Promise.resolve(account);
+    if (restoreInFlight) return restoreInFlight;
+    const _restorePromise = (async () => {
+        const lastWallet = lsGet(LS_LAST_WALLET);
+        // Build candidate injected providers, preferring the last wallet used.
+        const cands = [];
+        const seen = new Set();
+        const add = (entry) => {
+          if (!entry || !entry.provider || !isUsableProvider(entry.provider) || seen.has(entry.provider)) return;
+          seen.add(entry.provider);
+          cands.push(entry);
+        };
+        if (lastWallet && discovered.has(lastWallet)) add(discovered.get(lastWallet));
+        const legacy = legacyProvider();
+        if (legacy) add({ id: "injected", name: providerName(legacy), icon: "", provider: legacy, type: "injected" });
+        discovered.forEach((entry) => add(entry));
+        // Sort last-used wallet to the front when present.
+        if (lastWallet) {
+          cands.sort((a, b) => (String(a.id) === lastWallet ? -1 : 0) - (String(b.id) === lastWallet ? -1 : 0));
         }
-      } catch (err) {}
-      return null;
+        for (const e of cands) {
+          if (account && activeProvider) break;
+          wire(e.provider);
+          try {
+            const accts = await withTimeout(e.provider.request({ method: "eth_accounts" }), 2500, "silent check");
+            if (accts && accts[0]) {
+              setActive(e.provider, e);
+              setAccount(accts[0], true);
+              await syncChain(e.provider);
+              restoreDone = true;
+              return accts[0];
+            }
+          } catch (err) { /* try next provider */ }
+        }
+        // WalletConnect: restore silently only if a prior WC session exists.
+        if (lastWallet === "wc" && !account) {
+          try {
+            const hasWC = Object.keys(localStorage).some((k) => /^wc@|walletconnect/i.test(k));
+            if (hasWC) {
+              const ad = await withTimeout(initWalletConnect(), 7000, "WalletConnect restore timed out");
+              const accts = await withTimeout(ad.request({ method: "eth_accounts" }), 3000, "WalletConnect check timed out");
+              if (accts && accts[0]) {
+                setActive(ad, { id: "wc", name: "WalletConnect", type: "wc", icon: "" });
+                setAccount(accts[0], true);
+                await syncChain(ad);
+                restoreDone = true;
+                return accts[0];
+              }
+            }
+          } catch (err) { /* ignore — user can reconnect manually */ }
+        }
+        return null;
     })();
+    restoreInFlight = _restorePromise;
+    _restorePromise.then(() => { if (restoreInFlight === _restorePromise) restoreInFlight = null; }, () => { if (restoreInFlight === _restorePromise) restoreInFlight = null; });
+    return _restorePromise;
   }
+  function scheduleRestore() {
+    if (manualDisconnected) return;
+    const delays = [0, 250, 800, 1800, 3500, 6500];
+    delays.forEach((d) => setTimeout(() => { if (!account && !manualDisconnected) restore().catch(() => {}); }, d));
+  }
+  try { window.addEventListener("ethereum#initialized", () => { if (!account && !manualDisconnected) restore().catch(() => {}); }); } catch (e) {}
+  try {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && !account && !manualDisconnected) restore().catch(() => {}); });
+    window.addEventListener("focus", () => { if (!account && !manualDisconnected) restore().catch(() => {}); });
+    window.addEventListener("pageshow", () => { if (!account && !manualDisconnected) restore().catch(() => {}); });
+  } catch (e) {}
 
   const api = {
     on: on,
@@ -911,9 +1010,10 @@ async function fetchBalanceRpc(addr, contract) {
     restore: restore,
     _setAccount: (a) => setAccount(a, true)
   };
+  api.getLastAccount = () => lsGet(LS_LAST_ACCOUNT);
   window.BeliefWallet = api;
   window.__beliefWC = { init: initWalletConnect, get provider() { return wcProvider; }, available: true };
-  restore();
+  scheduleRestore();
 })();
 
 function beliefEth() {
