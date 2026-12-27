@@ -1147,6 +1147,147 @@ function readLocal(key, fallback) {
 function writeLocal(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch {} }
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
+/* ==========================================================
+   Minimal .xlsx (Office Open XML) writer — no external library.
+   Produces a real stored-ZIP workbook that opens natively in Google Sheets,
+   Excel and LibreOffice. Used by Admin/Manager "Export for Google Sheets".
+   ========================================================== */
+function _xlsxUtf8(str) {
+  str = String(str == null ? "" : str);
+  var out = [];
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str.length) {
+      var c2 = str.charCodeAt(i + 1);
+      if (c2 >= 0xDC00 && c2 <= 0xDFFF) { c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); i++; }
+    }
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+    else if (c < 0x10000) out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+    else out.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 0x3F), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+  }
+  return new Uint8Array(out);
+}
+var _xlsxCrcTable = null;
+function _xlsxCrc32(bytes) {
+  if (!_xlsxCrcTable) {
+    _xlsxCrcTable = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      _xlsxCrcTable[n] = c >>> 0;
+    }
+  }
+  var crc = 0xFFFFFFFF;
+  for (var i = 0; i < bytes.length; i++) crc = _xlsxCrcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function _xlsxEsc(v) {
+  return String(v == null ? "" : v)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function _xlsxColName(i) {
+  var s = "";
+  i = Number(i) || 0;
+  do { s = String.fromCharCode(65 + (i % 26)) + s; i = Math.floor(i / 26) - 1; } while (i >= 0);
+  return s;
+}
+function _xlsxZip(files) {
+  // files: [{ name, data: Uint8Array }] -> Uint8Array (stored / method 0, UTF-8 names)
+  var now = new Date();
+  var dosTime = ((now.getHours() & 31) << 11) | ((now.getMinutes() & 63) << 5) | ((now.getSeconds() >> 1) & 31);
+  var yr = Math.max(1980, now.getFullYear());
+  var dosDate = (((yr - 1980) & 127) << 9) | (((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+  var chunks = [], central = [], offset = 0;
+  function u16(n) { return [n & 255, (n >>> 8) & 255]; }
+  function u32(n) { return [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255]; }
+  files.forEach(function (f) {
+    var name = _xlsxUtf8(f.name), data = f.data, crc = _xlsxCrc32(data);
+    var lh = [].concat(u32(0x04034b50), u16(20), u16(0x0800), u16(0), u16(dosTime), u16(dosDate), u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0));
+    chunks.push(new Uint8Array(lh), name, data);
+    var cd = [].concat(u32(0x02014b50), u16(20), u16(20), u16(0x0800), u16(0), u16(dosTime), u16(dosDate), u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset));
+    central.push(new Uint8Array(cd), name);
+    offset += lh.length + name.length + data.length;
+  });
+  var cdStart = offset, cdSize = 0;
+  central.forEach(function (c) { cdSize += c.length; });
+  var eocd = new Uint8Array([].concat(u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length), u32(cdSize), u32(cdStart), u16(0)));
+  var total = cdStart + cdSize + eocd.length;
+  var out = new Uint8Array(total), pos = 0;
+  chunks.concat(central, [eocd]).forEach(function (c) { out.set(c, pos); pos += c.length; });
+  return out;
+}
+function beliefXlsxBlob(sheetName, columns, rows) {
+  var cols = Array.isArray(columns) ? columns : [];
+  var body = Array.isArray(rows) ? rows : [];
+  var safeSheet = String(sheetName || "Wallets").replace(/[\[\]:*?\/\\]/g, " ").trim().slice(0, 31) || "Wallets";
+  var cellXml = function (ci, ri, val, style) {
+    return '<c r="' + _xlsxColName(ci) + ri + '"' + (style ? ' s="' + style + '"' : '') + ' t="inlineStr"><is><t xml:space="preserve">' + _xlsxEsc(val) + '</t></is></c>';
+  };
+  var colXml = '<cols>' + cols.map(function (c, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (Number(c.width) || 18) + '" customWidth="1"/>'; }).join("") + '</cols>';
+  var rowsXml = '<row r="1">' + cols.map(function (c, i) { return cellXml(i, 1, c.label, 1); }).join("") + '</row>';
+  body.forEach(function (r, ri) {
+    var rn = ri + 2;
+    rowsXml += '<row r="' + rn + '">' + cols.map(function (c, ci) { return cellXml(ci, rn, r && r[ci] != null ? r[ci] : "", 0); }).join("") + '</row>';
+  });
+  var sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+    colXml + '<sheetData>' + rowsXml + '</sheetData></worksheet>';
+  var workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets><sheet name="' + _xlsxEsc(safeSheet) + '" sheetId="1" r:id="rId1"/></sheets></workbook>';
+  var wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+  var rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+    '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
+    '</Relationships>';
+  var contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
+    '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
+    '</Types>';
+  var stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    '</styleSheet>';
+  var coreXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+    '<dc:creator>BELIEF</dc:creator><cp:lastModifiedBy>BELIEF</cp:lastModifiedBy></cp:coreProperties>';
+  var appXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">' +
+    '<Application>BELIEF</Application></Properties>';
+  var files = [
+    { name: "[Content_Types].xml", data: _xlsxUtf8(contentTypes) },
+    { name: "_rels/.rels", data: _xlsxUtf8(rootRels) },
+    { name: "docProps/core.xml", data: _xlsxUtf8(coreXml) },
+    { name: "docProps/app.xml", data: _xlsxUtf8(appXml) },
+    { name: "xl/workbook.xml", data: _xlsxUtf8(workbookXml) },
+    { name: "xl/_rels/workbook.xml.rels", data: _xlsxUtf8(wbRels) },
+    { name: "xl/styles.xml", data: _xlsxUtf8(stylesXml) },
+    { name: "xl/worksheets/sheet1.xml", data: _xlsxUtf8(sheetXml) }
+  ];
+  var bytes = _xlsxZip(files);
+  return new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
 async function jsonp(params, timeoutMs) {
   if (!CONFIG.endpoint) throw new Error("no-endpoint");
   const flat = {};
@@ -8878,19 +9019,14 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   }
   function adExportXls() {
     const rows = adExportRows();
-    const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    // Excel-compatible SpreadsheetML 2003 XML workbook (.xls) — opens natively in Excel,
-    // LibreOffice and Google Sheets with no external library.
-    const xml = '<?xml version="1.0"?>' +
-      '<?mso-application progid="Excel.Sheet"?>' +
-      '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
-      '<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/></Style></Styles>' +
-      '<Worksheet ss:Name="' + adExportCategory() + ' Wallets"><Table>' +
-      '<Column ss:Width="240"/><Column ss:Width="140"/>' +
-      '<Row><Cell ss:StyleID="hdr"><Data ss:Type="String">Wallet Address</Data></Cell><Cell ss:StyleID="hdr"><Data ss:Type="String">X Username</Data></Cell></Row>' +
-      rows.map((r) => '<Row><Cell><Data ss:Type="String">' + esc(r.wallet) + '</Data></Cell><Cell><Data ss:Type="String">' + esc(r.xHandle) + '</Data></Cell></Row>').join("") +
-      '</Table></Worksheet></Workbook>';
-    adDownloadBlob(new Blob(["\ufeff" + xml], { type: "application/vnd.ms-excel;charset=utf-8" }), adExportFilename("xls"));
+    const cat = adExportCategory();
+    // Real .xlsx workbook (Office Open XML) — opens natively in Google Sheets, Excel and LibreOffice.
+    const blob = beliefXlsxBlob(cat + " Wallets", [
+      { label: "Wallet Address", width: 34 },
+      { label: "X Username", width: 22 }
+    ], rows.map((r) => [r.wallet, r.xHandle]));
+    adDownloadBlob(blob, adExportFilename("xlsx"));
+    try { adMsg("Exported " + rows.length + " wallet" + (rows.length === 1 ? "" : "s") + " for Google Sheets (.xlsx) — " + cat + ".", "ok"); } catch (e) {}
   }
   const adCsvBtn = $("#adExportCsvBtn");
   if (adCsvBtn) adCsvBtn.addEventListener("click", adExportCsv);
@@ -10327,7 +10463,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     mgrState.adminCampaign = camp || { id: campaignId, name: "Campaign" };
     showMgrView("admin");
     const wrap = document.getElementById("mgrAdminView");
-    wrap.innerHTML = '<div class="admin-head" style="margin-top:24px"><div><span class="eyebrow">Campaign admin</span><h1>' + esc(mgrState.adminCampaign.name) + '</h1><p class="sub" id="mgrAdminSub">Loading claims…</p></div><div class="row"><button class="btn btn-ghost btn-sm" id="mgrAdminBack" type="button">← Back</button><button class="btn btn-ghost btn-sm" id="mgrAdminRefresh" type="button">Refresh</button><select class="input" id="mgrAdminExportCategory" aria-label="Export category" style="width:auto;min-height:34px;padding:6px 10px"><option value="all">All claimants (ALL)</option><option value="gtd">GTD only</option><option value="fcfs">FCFS only</option></select><button class="btn btn-ghost btn-sm" id="mgrAdminXls" type="button">Export XLS</button><button class="btn btn-dark btn-sm" id="mgrAdminCsv" type="button">Export CSV</button></div></div><div class="msg" id="mgrAdminMsg"></div>' +
+    wrap.innerHTML = '<div class="admin-head" style="margin-top:24px"><div><span class="eyebrow">Campaign admin</span><h1>' + esc(mgrState.adminCampaign.name) + '</h1><p class="sub" id="mgrAdminSub">Loading claims…</p></div><div class="row"><button class="btn btn-ghost btn-sm" id="mgrAdminBack" type="button">← Back</button><button class="btn btn-ghost btn-sm" id="mgrAdminRefresh" type="button">Refresh</button><select class="input" id="mgrAdminExportCategory" aria-label="Export category" style="width:auto;min-height:34px;padding:6px 10px"><option value="all">All claimants (ALL)</option><option value="gtd">GTD only</option><option value="fcfs">FCFS only</option></select><button class="btn btn-ghost btn-sm" id="mgrAdminXls" type="button" title="Downloads an .xlsx workbook that opens in Google Sheets">Export Google Sheets (.xlsx)</button><button class="btn btn-dark btn-sm" id="mgrAdminCsv" type="button" title="Downloads a CSV of the filtered category">Export CSV</button></div></div><div class="msg" id="mgrAdminMsg"></div>' +
       '<div class="mgr-card" id="mgrRaffleBox" style="margin-top:18px">' +
         '<span class="eyebrow">Auto-raffle</span>' +
         '<h3 style="margin-top:8px;font-size:20px">Pick random winners</h3>' +
@@ -10695,18 +10831,12 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       mgrDownloadBlob(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), base + ".csv");
       return { count: rows.length, filename: base + ".csv", category: cat };
     }
-    const escXml = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    const xml = '<?xml version="1.0"?>' +
-      '<?mso-application progid="Excel.Sheet"?>' +
-      '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
-      '<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/></Style></Styles>' +
-      '<Worksheet ss:Name="' + cat + ' Wallets"><Table>' +
-      cols.map((c) => '<Column ss:Width="' + c.width + '"/>').join("") +
-      '<Row>' + cols.map((c) => '<Cell ss:StyleID="hdr"><Data ss:Type="String">' + escXml(c.label) + '</Data></Cell>').join("") + '</Row>' +
-      rows.map((r) => '<Row>' + cols.map((c) => '<Cell><Data ss:Type="String">' + escXml(r[c.key]) + '</Data></Cell>').join("") + '</Row>').join("") +
-      '</Table></Worksheet></Workbook>';
-    mgrDownloadBlob(new Blob(["\ufeff" + xml], { type: "application/vnd.ms-excel;charset=utf-8" }), base + ".xls");
-    return { count: rows.length, filename: base + ".xls", category: cat };
+    // Real .xlsx workbook (Office Open XML) — opens natively in Google Sheets, Excel and LibreOffice.
+    const xlsxCols = cols.map((c) => ({ label: c.label, width: Math.max(16, Math.round((Number(c.width) || 160) / 8)) }));
+    const xlsxRows = rows.map((r) => cols.map((c) => r[c.key]));
+    const blob = beliefXlsxBlob(cat + " Wallets", xlsxCols, xlsxRows);
+    mgrDownloadBlob(blob, base + ".xlsx");
+    return { count: rows.length, filename: base + ".xlsx", category: cat };
   }
   async function mgrExportForCampaign(campaignId, format, opts) {
     const msgEl = document.getElementById("mgrExportMsg") || document.getElementById("mgrAdminMsg");
@@ -10729,7 +10859,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         claims = r.claims || [];
       }
       const out = mgrExportFile(claims, opts || mgrExportOpts(), camp || {}, format);
-      setM("Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as " + String(format).toUpperCase() + " (" + out.category + ").", "ok");
+      const fmtLabel = String(format).toLowerCase() === "csv" ? "CSV" : "Google Sheets (.xlsx)";
+      setM("Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as " + fmtLabel + " (" + out.category + ").", "ok");
     } catch (e) {
       setM((e && e.message) || "Couldn’t export wallets.", "err");
     } finally {
@@ -10748,14 +10879,14 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const camp = mgrState.adminCampaign || {};
     const opts = mgrExportOpts();
     const claims = mgrState.adminClaims || [];
-    const out = mgrExportFile(claims, opts, camp, "xls");
+    const out = mgrExportFile(claims, opts, camp, "xlsx");
     const m = document.getElementById("mgrAdminMsg");
-    if (m) { m.textContent = "Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as XLS (" + out.category + ")."; m.className = "msg show ok"; }
+    if (m) { m.textContent = "Exported " + out.count + " wallet" + (out.count === 1 ? "" : "s") + " as Google Sheets (.xlsx) (" + out.category + ")."; m.className = "msg show ok"; }
   }
   function wireManagerExportButtons() {
     const xls = document.getElementById("mgrExportXlsBtn");
     const csv = document.getElementById("mgrExportCsvBtn");
-    if (xls && !xls.__w) { xls.__w = 1; xls.addEventListener("click", () => { const sel = document.getElementById("mgrExportProject"); mgrExportForCampaign(sel ? sel.value : "", "xls", mgrExportOpts()); }); }
+    if (xls && !xls.__w) { xls.__w = 1; xls.addEventListener("click", () => { const sel = document.getElementById("mgrExportProject"); mgrExportForCampaign(sel ? sel.value : "", "xlsx", mgrExportOpts()); }); }
     if (csv && !csv.__w) { csv.__w = 1; csv.addEventListener("click", () => { const sel = document.getElementById("mgrExportProject"); mgrExportForCampaign(sel ? sel.value : "", "csv", mgrExportOpts()); }); }
   }
   wireManagerExportButtons();
