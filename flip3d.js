@@ -874,6 +874,7 @@
     if (!opts.fromRoute) { try { if (typeof window.__flipSetUrl === "function") window.__flipSetUrl(g, false); } catch (e) {} }
   }
   function backToPick() {
+    stopGameAnims();
     if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0;
     var game = $("f3dGame"), pick = $("f3dPick"), wrap = $("f3d");
     if (game) {
@@ -1010,6 +1011,10 @@
     } catch (e) { return true; }
   }
   function snapText(id) { var e = $(id); return e ? (e.textContent || "").trim() : ""; }
+  function stopGameAnims() {
+    S.runToken = (S.runToken || 0) + 1;
+    try { var box = $("f3dDomBox"); if (box) box.querySelectorAll(".f3d-chest").forEach(function (c) { c.classList.remove("shake"); }); } catch (e) {}
+  }
   async function start() {
     if (S.busy) return;
     if (!walletConnected()) { msg("Connect your wallet to play.", "err"); gateNote(true); return; }
@@ -1027,7 +1032,7 @@
     } else {
       /* let the app validate the NFT selection and surface its own message */
     }
-    hideResult(); S.result = null; busy(true);
+    hideResult(); S.result = null; stopGameAnims(); var runTok = S.runToken; busy(true);
     // clear previous messages so an identical new result is still detected
     try {
       var _pm = $("flPointsMsg"); if (_pm) _pm.textContent = "";
@@ -1058,6 +1063,7 @@
         else { var nm = snapText("flNftMsg"); if (nm && nm !== S.prevNftMsg && /pick|select|connect|wallet|approve|reject|denied|fail|error|not |can't|couldn|insufficient/i.test(nm)) errTxt = nm; }
         if (errTxt) {
           clearInterval(poll); busy(false);
+          stopGameAnims();
           if (g === "coin") resetDomCoin();
           msg(errTxt, "err");
           // stop the reveal animation: clear pending result
@@ -1072,7 +1078,7 @@
         }
       }
       if (S.result && S.result.outcome === "error") {
-        clearInterval(poll); busy(false); if (g === "coin") resetDomCoin(); msg(S.result.text, "err"); S.result = null; return;
+        clearInterval(poll); busy(false); stopGameAnims(); if (g === "coin") resetDomCoin(); msg(S.result.text, "err"); S.result = null; return;
       }
       if (S.result) {
         clearInterval(poll);
@@ -1086,7 +1092,7 @@
           msg("");
         }, wait);
       } else if (performance.now() - t0 > maxWait) {
-        clearInterval(poll); busy(false);
+        clearInterval(poll); busy(false); stopGameAnims();
         msg(S.mode === "points" ? "No response from the server — please try again." : "Still waiting for the transaction — check your wallet.", "err");
       }
     }, 120);
@@ -1196,19 +1202,25 @@
     var idx = S.pickedBox == null ? 0 : S.pickedBox;
     var chest = box.querySelectorAll(".f3d-chest")[idx];
     if (!chest) return;
+    var tok = S.runToken;
     sfx.shake(); vibrate(12);
     chest.classList.add("shake");
     var h = $("f3dBoxHint"); if (h) h.textContent = "Opening chest " + (idx + 1) + "…";
     var t0 = performance.now(), opened = false;
     (function frame() {
+      if (tok !== S.runToken) return;
       var el = performance.now() - t0;
-      if (el < 1400) { if (Math.random() < 0.08) sfx.shake(); requestAnimationFrame(frame); }
+      if (el < 1200) { if (Math.random() < 0.08) sfx.shake(); requestAnimationFrame(frame); }
       else if (!opened) {
         opened = true;
         chest.classList.remove("shake");
         sfx.land();
         var w = setInterval(function () {
-          if (!S.result) return;
+          if (tok !== S.runToken) { clearInterval(w); return; }
+          if (!S.result) {
+            if (performance.now() - t0 > 32000) { clearInterval(w); chest.classList.remove("shake"); }
+            return;
+          }
           clearInterval(w);
           paintBoxOutcome(S.result.outcome);
         }, 60);
@@ -1308,8 +1320,11 @@
       var pick = (S.pickedCard == null) ? 1 : S.pickedCard;
       cards.forEach(function (x, i) { x.classList.toggle("picked", i === pick); });
       sfx.card(); vibrate(10);
+      var tok = S.runToken;
+      var tStart = performance.now();
       var w = setInterval(function () {
-        if (!S.result) return;
+        if (tok !== S.runToken) { clearInterval(w); return; }
+        if (!S.result) { if (performance.now() - tStart > 32000) clearInterval(w); return; }
         clearInterval(w);
         var out = S.result.outcome, c = cards[pick];
         if (!c) return;
@@ -1431,7 +1446,7 @@
       realAmt.type = "number"; realAmt.min = "1"; realAmt.inputMode = "numeric";
       realAmt.className = ""; realAmt.style.width = "84px"; realAmt.style.textAlign = "center";
       realAmt.setAttribute("aria-label", "Wager");
-      if (!realAmt.value) realAmt.value = "100";
+      if (!realAmt.value || parseInt(realAmt.value, 10) > 1) realAmt.value = "1";
       slot.replaceWith(realAmt);
     }
 
@@ -1442,8 +1457,24 @@
     $("f3dGo").addEventListener("click", start);
     $("f3dSound").addEventListener("click", function () { S.sound = !S.sound; this.classList.toggle("off", !S.sound); });
     $("f3dVib").addEventListener("click", function () { S.vib = !S.vib; this.classList.toggle("off", !S.vib); });
-    $("f3dMinus").addEventListener("click", function () { var a = $("flAmount"); if (a) a.value = Math.max(1, (parseInt(a.value, 10) || 0) - 100); });
-    $("f3dPlus").addEventListener("click", function () { var a = $("flAmount"); if (a) a.value = (parseInt(a.value, 10) || 0) + 100; });
+    $("f3dMinus").addEventListener("click", function () {
+      var a = $("flAmount"); if (!a) return;
+      var cur = parseInt(a.value, 10); if (!isFinite(cur)) cur = 1;
+      a.value = String(Math.max(1, cur - 1));
+      a.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    $("f3dPlus").addEventListener("click", function () {
+      var a = $("flAmount"); if (!a) return;
+      var cur = parseInt(a.value, 10); if (!isFinite(cur) || cur < 0) cur = 0;
+      var next = cur + 1;
+      var av = snapText("flAvailable");
+      if (/^\d+(\.\d+)?$/.test(av)) {
+        var max = Math.floor(parseFloat(av));
+        if (max > 0 && next > max) next = max;
+      }
+      a.value = String(next);
+      a.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     document.querySelectorAll("#f3dCoinSide [data-side]").forEach(function (b) {
       b.addEventListener("click", function () {
         var side = b.getAttribute("data-side");
