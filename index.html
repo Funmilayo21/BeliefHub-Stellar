@@ -30,7 +30,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261227-6">
+<link rel="stylesheet" href="styles.css?v=20261227-7">
 <link rel="stylesheet" href="theme.css?v=20261227-2">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 
@@ -733,7 +733,10 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
           <div class="stat-cell"><b id="stStatStaked">—</b><span>Your staked NFTs</span></div>
           <div class="stat-cell"><b id="stStatTotal">—</b><span>Total staked</span></div>
           <div class="stat-cell"><b id="stStatPoints">—</b><span>Your points</span></div>
+          <div class="stat-cell"><b id="stStatClaimPoints">0</b><span>Claim points available</span></div>
+          <div class="stat-cell"><b id="stStatUsedPoints">0</b><span>Used points</span></div>
         </div>
+        <div class="copy-hint" id="stPointsNote">Claim points available and used points are shown for everyone. Connect a wallet to see your personal balance.</div>
 
         <div class="action-block">
           <span class="step-label">Stake</span>
@@ -1769,8 +1772,8 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
   </div>
 </nav>
 
-<script src="app.js?v=20261227-10"></script>
-<script src="flip3d.js?v=20261227-1" defer></script>
+<script src="app.js?v=20261227-11"></script>
+<script src="flip3d.js?v=20261227-2" defer></script>
 <script src="sw-init.js?v=20261223-71"></script>
 <div class="bp-overlay" id="beliefPopup" role="dialog" aria-modal="true" aria-live="polite">
   <div class="bp-card" id="beliefPopupCard">
