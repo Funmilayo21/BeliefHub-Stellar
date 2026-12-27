@@ -8969,9 +8969,21 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       }
     } catch (eD) {}
   }
+  function mgrPopulateExportProjects() {
+    const sel = document.getElementById("mgrExportProject");
+    if (!sel) return;
+    const cur = sel.value;
+    const list = mgrState.campaigns || [];
+    sel.innerHTML = list.length
+      ? list.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.name || c.slug || c.id) + '</option>').join("")
+      : '<option value="">No campaigns yet</option>';
+    if (cur && list.some((c) => String(c.id) === String(cur))) sel.value = cur;
+  }
   function renderCampaignList() {
     const wrap = document.getElementById("mgrList");
     if (!wrap) return;
+    mgrPopulateExportProjects();
+    wireManagerExportButtons();
     const list = mgrState.campaigns || [];
     if (!list.length) {
       wrap.innerHTML = '<div class="mgr-card"><h3>No campaigns yet.</h3><p class="sub" style="margin-top:8px">Create your first campaign — it can be a draft while you set it up, then switch it to Live when ready.</p><div class="mgr-actions"><button class="btn btn-sienna btn-sm" type="button" id="mgrEmptyNew">+ New campaign</button></div></div>';
@@ -10123,7 +10135,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     mgrState.adminCampaign = camp || { id: campaignId, name: "Campaign" };
     showMgrView("admin");
     const wrap = document.getElementById("mgrAdminView");
-    wrap.innerHTML = '<div class="admin-head" style="margin-top:24px"><div><span class="eyebrow">Campaign admin</span><h1>' + esc(mgrState.adminCampaign.name) + '</h1><p class="sub" id="mgrAdminSub">Loading claims…</p></div><div class="row"><button class="btn btn-ghost btn-sm" id="mgrAdminBack" type="button">← Back</button><button class="btn btn-ghost btn-sm" id="mgrAdminRefresh" type="button">Refresh</button><button class="btn btn-dark btn-sm" id="mgrAdminCsv" type="button">Export CSV</button></div></div><div class="msg" id="mgrAdminMsg"></div>' +
+    wrap.innerHTML = '<div class="admin-head" style="margin-top:24px"><div><span class="eyebrow">Campaign admin</span><h1>' + esc(mgrState.adminCampaign.name) + '</h1><p class="sub" id="mgrAdminSub">Loading claims…</p></div><div class="row"><button class="btn btn-ghost btn-sm" id="mgrAdminBack" type="button">← Back</button><button class="btn btn-ghost btn-sm" id="mgrAdminRefresh" type="button">Refresh</button><button class="btn btn-ghost btn-sm" id="mgrAdminXls" type="button">Export XLS</button><button class="btn btn-dark btn-sm" id="mgrAdminCsv" type="button">Export CSV</button></div></div><div class="msg" id="mgrAdminMsg"></div>' +
       '<div class="mgr-card" id="mgrRaffleBox" style="margin-top:18px">' +
         '<span class="eyebrow">Auto-raffle</span>' +
         '<h3 style="margin-top:8px;font-size:20px">Pick random winners</h3>' +
@@ -10143,6 +10155,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const _mgrAdminTableEl = document.getElementById("mgrAdminTable");
     if (_mgrAdminTableEl) _mgrAdminTableEl.addEventListener("click", onMgrAdminClick);
     document.getElementById("mgrAdminCsv").addEventListener("click", exportClaimsCsv);
+    document.getElementById("mgrAdminXls").addEventListener("click", exportClaimsXls);
     document.getElementById("mgrRaffleBtn").addEventListener("click", mgrRaffle);
     document.getElementById("mgrRaffleCopyBtn").addEventListener("click", async () => {
       const txt = "X handle\tWallet\tDiscord\n" + _mgrRaffleLast.map((w) => (w.xHandle || "") + "\t" + String(w.wallet || "") + "\t" + (w.discordUsername ? "@" + w.discordUsername : "")).join("\n");
@@ -10420,21 +10433,114 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   }
   try { window.__mgrClaimsSoftRefresh = function () { return loadAdminClaims({ soft: true }); }; } catch (e) {}
   function csvCell(v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; }
-  function exportClaimsCsv() {
-    const camp = mgrState.adminCampaign || {};
-    const claims = mgrState.adminClaims || [];
-    const cols = ["id", "timestamp", "wallet", "xHandle", "tier", "status", "tasksJson", "taggedHandles", "tweetLinks", "userAgent"];
-    const ownerRow = { id: "owner", timestamp: "", wallet: ownerWallet(), xHandle: "BELIEF Owner", tier: "gtd", status: "approved", tasksJson: "Pinned owner", taggedHandles: "", tweetLinks: "", userAgent: "" };
-    const rows = [cols.join(",")].concat([ownerRow].concat(claims).map((c) => cols.map((k) => csvCell(c[k])).join(",")));
-    const blob = new Blob([rows.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
+  function mgrExportOpts() {
+    const idEl = document.getElementById("mgrExportDiscordId");
+    const userEl = document.getElementById("mgrExportDiscordUser");
+    return {
+      discordId: !!(idEl && idEl.checked),
+      discordUser: !!(userEl && userEl.checked)
+    };
+  }
+  function mgrExportColumns(opts) {
+    const cols = [{ key: "wallet", label: "Wallet Address", width: 300 }];
+    if (opts && opts.discordId) cols.push({ key: "discordId", label: "Discord ID", width: 160 });
+    if (opts && opts.discordUser) cols.push({ key: "discordUsername", label: "Discord Username", width: 160 });
+    return cols;
+  }
+  function mgrExportRow(c) {
+    const rawUser = String(c.discordUsername || c.discordUser || "").trim();
+    return {
+      wallet: String(c.wallet || "").trim(),
+      discordId: String(c.discordId || "").trim(),
+      discordUsername: rawUser
+    };
+  }
+  function mgrDownloadBlob(blob, filename) {
     const a = document.createElement("a");
-    a.href = url;
-    a.download = "campaign-" + (camp.slug || "claims") + "-claims.csv";
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
-    setTimeout(() => { try { URL.revokeObjectURL(url); a.remove(); } catch (e) {} }, 500);
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) {} }, 500);
   }
+  function mgrExportStamp() {
+    const d = new Date();
+    return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+  }
+  function mgrExportFile(claims, opts, slug, format) {
+    const cols = mgrExportColumns(opts);
+    const rows = (claims || []).map(mgrExportRow);
+    const base = "campaign-" + String(slug || "claims").replace(/[^a-z0-9_-]/gi, "-") + "-wallets-" + mgrExportStamp();
+    if (format === "csv") {
+      const csv = [cols.map((c) => csvCell(c.label)).join(",")]
+        .concat(rows.map((r) => cols.map((c) => csvCell(r[c.key])).join(",")))
+        .join("\r\n");
+      mgrDownloadBlob(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), base + ".csv");
+      return;
+    }
+    const escXml = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const xml = '<?xml version="1.0"?>' +
+      '<?mso-application progid="Excel.Sheet"?>' +
+      '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+      '<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/></Style></Styles>' +
+      '<Worksheet ss:Name="Wallets"><Table>' +
+      cols.map((c) => '<Column ss:Width="' + c.width + '"/>').join("") +
+      '<Row>' + cols.map((c) => '<Cell ss:StyleID="hdr"><Data ss:Type="String">' + escXml(c.label) + '</Data></Cell>').join("") + '</Row>' +
+      rows.map((r) => '<Row>' + cols.map((c) => '<Cell><Data ss:Type="String">' + escXml(r[c.key]) + '</Data></Cell>').join("") + '</Row>').join("") +
+      '</Table></Worksheet></Workbook>';
+    mgrDownloadBlob(new Blob(["\ufeff" + xml], { type: "application/vnd.ms-excel;charset=utf-8" }), base + ".xls");
+  }
+  async function mgrExportForCampaign(campaignId, format, opts) {
+    const msgEl = document.getElementById("mgrExportMsg") || document.getElementById("mgrAdminMsg");
+    const setM = (t, k) => { if (msgEl) { msgEl.textContent = t || ""; msgEl.className = "msg" + (t ? " show " + (k || "ok") : ""); } };
+    setM("");
+    const list = mgrState.campaigns || [];
+    let camp = list.find((c) => String(c.id) === String(campaignId));
+    if (!camp && mgrState.adminCampaign && String(mgrState.adminCampaign.id) === String(campaignId)) camp = mgrState.adminCampaign;
+    if (!camp && !campaignId) { setM("Pick a campaign first.", "err"); return; }
+    const btnIds = ["mgrExportXlsBtn", "mgrExportCsvBtn", "mgrAdminCsv", "mgrAdminXls"];
+    btnIds.forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = true; });
+    try {
+      let claims = null;
+      if (mgrState.adminCampaign && String(mgrState.adminCampaign.id) === String(campaignId) && Array.isArray(mgrState.adminClaims) && mgrState.adminClaims.length) {
+        claims = mgrState.adminClaims;
+      }
+      if (!claims) {
+        const r = await mgrApi({ action: "listCampaignClaims", campaignId: campaignId });
+        if (!r || !r.ok) throw new Error((r && r.error) || "Couldn’t load claims for this campaign.");
+        claims = r.claims || [];
+      }
+      mgrExportFile(claims, opts || mgrExportOpts(), camp && camp.slug, format);
+      setM("Exported " + (claims.length || 0) + " wallet" + ((claims.length || 0) === 1 ? "" : "s") + " as " + String(format).toUpperCase() + ".", "ok");
+    } catch (e) {
+      setM((e && e.message) || "Couldn’t export wallets.", "err");
+    } finally {
+      btnIds.forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = false; });
+    }
+  }
+  function exportClaimsCsv() {
+    const camp = mgrState.adminCampaign || {};
+    const opts = mgrExportOpts();
+    const claims = mgrState.adminClaims || [];
+    mgrExportFile(claims, opts, camp.slug, "csv");
+    const m = document.getElementById("mgrAdminMsg");
+    if (m) { m.textContent = "Exported " + claims.length + " wallet" + (claims.length === 1 ? "" : "s") + " as CSV."; m.className = "msg show ok"; }
+  }
+  function exportClaimsXls() {
+    const camp = mgrState.adminCampaign || {};
+    const opts = mgrExportOpts();
+    const claims = mgrState.adminClaims || [];
+    mgrExportFile(claims, opts, camp.slug, "xls");
+    const m = document.getElementById("mgrAdminMsg");
+    if (m) { m.textContent = "Exported " + claims.length + " wallet" + (claims.length === 1 ? "" : "s") + " as XLS."; m.className = "msg show ok"; }
+  }
+  function wireManagerExportButtons() {
+    const xls = document.getElementById("mgrExportXlsBtn");
+    const csv = document.getElementById("mgrExportCsvBtn");
+    if (xls && !xls.__w) { xls.__w = 1; xls.addEventListener("click", () => { const sel = document.getElementById("mgrExportProject"); mgrExportForCampaign(sel ? sel.value : "", "xls", mgrExportOpts()); }); }
+    if (csv && !csv.__w) { csv.__w = 1; csv.addEventListener("click", () => { const sel = document.getElementById("mgrExportProject"); mgrExportForCampaign(sel ? sel.value : "", "csv", mgrExportOpts()); }); }
+  }
+  wireManagerExportButtons();
 
   /* ---------------- public campaign page (#c/<slug>) ---------------- */
   const cp = { camp: null, verified: null, taskState: {}, submitting: false, pendingBurn: null, slug: "", chain: "evm" };
