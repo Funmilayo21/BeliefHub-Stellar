@@ -327,6 +327,77 @@
     + '@media(max-width:560px){.f3d-dcard{width:98px;height:142px}.f3d-dback b{width:46px;height:46px;font-size:25px}.f3d-dfront b{font-size:22px}}'
     + '.f3d-res b{color:#FFE08A}.f3d-res span{color:#EAF1FF}'
     + '.f3d-tool{background:rgba(80,130,255,.14);border-color:rgba(120,160,255,.4);color:#DCE8FF}'
+    /* ---------- FULLSCREEN GAME PLAYING SCREEN ---------- */
+    + 'body.f3d-open{overflow:hidden!important;height:100dvh;max-height:100dvh;overscroll-behavior:none}'
+    + 'body.f3d-open .nav,body.f3d-open .ticker,body.f3d-open .bnav,body.f3d-open .foot{display:none!important}'
+    + 'body.f3d-open #view-flip{padding-top:0!important;min-height:100dvh!important}'
+    + '.f3d-game.on{--f-gold:#F5C542;--f-gold2:#FFE08A;--f-em:#2F5CFF;--f-em2:#5B9BFF;--f-txt:#EAF1FF;--f-mut:#8FA3C8;position:fixed!important;inset:0!important;z-index:9999!important;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;overflow:hidden!important;display:grid!important;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) auto auto auto auto auto;grid-template-areas:"bar bar" "stage side" "mode side" "hint side" "ctrl side" "msg side" "tools side";column-gap:16px;align-content:stretch;align-items:start;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-radius:0;font-family:var(--body)}'
+    + '.f3d-game.on .f3d-bar{grid-area:bar;flex:0 0 auto;margin:0;min-height:34px}'
+    + '.f3d-game.on .f3d-stage{grid-area:stage;height:auto!important;min-height:0!important;max-height:none!important;width:100%;overflow:hidden}'
+    + '.f3d-game.on .f3d-mode{grid-area:mode;flex:0 0 auto;margin-top:8px}'
+    + '.f3d-game.on .f3d-hint{grid-area:hint;flex:0 0 auto;margin-top:4px;font-size:13px}'
+    + '.f3d-game.on .f3d-hint small{font-size:10.5px}'
+    + '.f3d-game.on .f3d-ctrl{grid-area:ctrl;flex:0 0 auto;margin-top:8px;gap:7px}'
+    + '.f3d-game.on .f3d-msg{grid-area:msg;flex:0 0 auto;margin-top:5px;min-height:14px;font-size:11.5px}'
+    + '.f3d-game.on .f3d-tools{grid-area:tools;flex:0 0 auto;margin-top:5px}'
+    + '.f3d-game.on .f3d-arcside{grid-area:side;align-self:stretch;overflow:auto;min-height:0;padding:12px 12px;border-radius:18px}'
+    + '.f3d-game.on .f3d-go{padding:10px 28px;font-size:13.5px}'
+    + '.f3d-game.on .f3d-mbtn{padding:7px 14px;font-size:12px}'
+    + '.f3d-game.on .f3d-side button{padding:8px 15px;font-size:12px}'
+    + '.f3d-game.on .f3d-wager input{height:34px;padding:5px 6px}'
+    + '.f3d-game.on .f3d-back{padding:6px 12px;font-size:11.5px}'
+    + '.f3d-game.on .f3d-gtitle{font-size:17px}'
+    + '@media(max-width:900px){'
+    + '  .f3d-game.on{display:flex!important;flex-direction:column;align-items:stretch;gap:5px;overflow:hidden!important;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}'
+    + '  .f3d-game.on .f3d-arcside{display:none!important}'
+    + '  .f3d-game.on .f3d-stage{flex:1 1 auto;min-height:0!important;height:auto!important;max-height:none!important}'
+    + '  .f3d-game.on .f3d-bar,.f3d-game.on .f3d-mode,.f3d-game.on .f3d-hint,.f3d-game.on .f3d-ctrl,.f3d-game.on .f3d-msg,.f3d-game.on .f3d-tools{flex:0 0 auto}'
+    + '  .f3d-game.on .f3d-mode{margin-top:4px;gap:6px}'
+    + '  .f3d-game.on .f3d-mbtn{padding:6px 11px;font-size:11px;min-height:30px}'
+    + '  .f3d-game.on .f3d-hint{font-size:12px;margin-top:2px;min-height:14px}'
+    + '  .f3d-game.on .f3d-ctrl{margin-top:4px;gap:5px;flex-wrap:nowrap;justify-content:center}'
+    + '  .f3d-game.on .f3d-side{gap:5px}'
+    + '  .f3d-game.on .f3d-side button{padding:7px 12px;font-size:11.5px;min-height:32px}'
+    + '  .f3d-game.on .f3d-wager{font-size:11.5px;gap:4px}'
+    + '  .f3d-game.on .f3d-wager .step{width:28px;height:28px;font-size:15px}'
+    + '  .f3d-game.on .f3d-wager input{width:58px!important;height:30px;font-size:13px;padding:3px 4px}'
+    + '  .f3d-game.on .f3d-go{padding:8px 18px;font-size:12px;min-height:34px;flex:0 0 auto}'
+    + '  .f3d-game.on .f3d-msg{margin-top:2px;min-height:12px;font-size:10.5px}'
+    + '  .f3d-game.on .f3d-tools{margin-top:2px;gap:6px}'
+    + '  .f3d-game.on .f3d-tool{width:26px;height:26px;font-size:11px}'
+    + '  .f3d-game.on .f3d-bar{min-height:30px;gap:5px}'
+    + '  .f3d-game.on .f3d-back{padding:5px 9px;font-size:11px;min-height:28px}'
+    + '  .f3d-game.on .f3d-gtitle{font-size:13px}'
+    + '  .f3d-game.on .f3d-gtitle svg{width:17px;height:17px}'
+    + '  .f3d-game.on .f3d-bal{font-size:10px;padding:3px 7px}'
+    + '  .f3d-game.on .f3d-res b{font-size:clamp(22px,7vw,34px)}'
+    + '  .f3d-game.on .f3d-res span{font-size:11px}'
+    + '  .f3d-game.on .f3d-domreel{padding:6px;gap:6px}'
+    + '  .f3d-game.on .f3d-reel-top{gap:4px}.f3d-game.on .f3d-ochip{font-size:8px;padding:3px 6px}'
+    + '  .f3d-game.on .f3d-reelbox{padding:6px;gap:4px;border-radius:14px}'
+    + '  .f3d-game.on .f3d-rcol{height:84px}'
+    + '  .f3d-game.on .f3d-rtile{font-size:16px}'
+    + '  .f3d-game.on .f3d-rtile img{width:88%;height:86%}'
+    + '  .f3d-game.on .f3d-domhint{font-size:10px;min-height:12px}'
+    + '  .f3d-game.on .f3d-chest{width:90px;height:102px}'
+    + '  .f3d-game.on .f3d-chest-lid{height:44px}'
+    + '  .f3d-game.on .f3d-chest-base{height:64px}'
+    + '  .f3d-game.on .f3d-chest-q{font-size:27px;bottom:10px}'
+    + '  .f3d-game.on .f3d-chest-reward img{width:52px;height:52px}'
+    + '  .f3d-game.on .f3d-chest-reward b{font-size:18px}'
+    + '  .f3d-game.on .f3d-dcard{width:88px;height:126px}'
+    + '  .f3d-game.on .f3d-domcards{gap:8px}'
+    + '  .f3d-game.on .f3d-dback b{width:40px;height:40px;font-size:21px}'
+    + '  .f3d-game.on .f3d-dfront b{font-size:20px}'
+    + '  .f3d-game.on .f3d-dfront img{width:76%;height:62%}'
+    + '}'
+    + '@media(max-width:380px){'
+    + '  .f3d-game.on{padding:6px 7px calc(6px + env(safe-area-inset-bottom,0px));gap:4px}'
+    + '  .f3d-game.on .f3d-chest{width:78px;height:92px}.f3d-game.on .f3d-chest-lid{height:40px}.f3d-game.on .f3d-chest-base{height:58px}'
+    + '  .f3d-game.on .f3d-dcard{width:76px;height:110px}'
+    + '  .f3d-game.on .f3d-rcol{height:72px}'
+    + '  .f3d-game.on .f3d-go{padding:7px 14px;font-size:11.5px}'
+    + '}'
   ;
   function injectCSS() { if (document.getElementById("f3dStyle")) return; var st = document.createElement("style"); st.id = "f3dStyle"; st.textContent = CSS + CSS2; document.head.appendChild(st); }
   function $(id) { return document.getElementById(id); }
@@ -766,6 +837,9 @@
     S.game = g;
     var pick = $("f3dPick"), game = $("f3dGame");
     if (!pick || !game) return;
+    // Move the playing screen to <body> so position:fixed is truly viewport-relative
+    // (a transformed .view ancestor would otherwise trap it inside the page flow).
+    if (game.parentNode !== document.body) document.body.appendChild(game);
     pick.classList.add("f3d-hide"); game.classList.add("on");
     document.body.classList.add("f3d-open");
     try { document.getElementById("f3d").style.display = ""; } catch (e) {}
@@ -779,10 +853,14 @@
   }
   function backToPick() {
     if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0;
-    var game = $("f3dGame"), pick = $("f3dPick");
-    if (game) game.classList.remove("on");
+    var game = $("f3dGame"), pick = $("f3dPick"), wrap = $("f3d");
+    if (game) {
+      game.classList.remove("on");
+      if (wrap && game.parentNode !== wrap) wrap.appendChild(game);
+    }
     if (pick) pick.classList.remove("f3d-hide");
     document.body.classList.remove("f3d-open");
+    try { window.scrollTo(0, 0); } catch (e) {}
     hideResult();
     msg("");
   }
