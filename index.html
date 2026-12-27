@@ -30,7 +30,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261227-5">
+<link rel="stylesheet" href="styles.css?v=20261227-6">
 <link rel="stylesheet" href="theme.css?v=20261227-2">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 
@@ -1769,7 +1769,7 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
   </div>
 </nav>
 
-<script src="app.js?v=20261227-9"></script>
+<script src="app.js?v=20261227-10"></script>
 <script src="flip3d.js?v=20261227-1" defer></script>
 <script src="sw-init.js?v=20261223-71"></script>
 <div class="bp-overlay" id="beliefPopup" role="dialog" aria-modal="true" aria-live="polite">
@@ -1820,6 +1820,13 @@ Stake your NFTs, earn points, and enjoy more benefits!</p>
     <span class="eyebrow" id="csEyebrow">Wallet verification</span>
     <h3 id="csTitle">Verify your wallet</h3>
     <p class="mc-sub" id="csSub">Paste the wallet that holds your BELIEF NFTs. We check your holdings on-chain — nothing is signed and no gas is spent.</p>
+    <div class="verify-box" id="csFullNotice" hidden style="margin-top:0;margin-bottom:12px">
+      <div class="verify-top"><div><span class="tier-badge no" id="csFullBadge">Spot Full</span></div></div>
+      <p id="csFullText"></p>
+      <div class="row" style="margin-top:12px">
+        <button class="btn btn-ghost btn-sm" id="csFullClose" type="button">Close</button>
+      </div>
+    </div>
     <div id="csWalletStep">
       <div class="verify-row" style="grid-template-columns:1fr auto">
         <input class="input mono" id="csWalletInput" type="text" placeholder="0x… or Solana address" autocomplete="off" spellcheck="false" aria-label="Wallet address">
