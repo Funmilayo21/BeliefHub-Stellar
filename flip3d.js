@@ -327,6 +327,19 @@
     + '@media(max-width:560px){.f3d-dcard{width:98px;height:142px}.f3d-dback b{width:46px;height:46px;font-size:25px}.f3d-dfront b{font-size:22px}}'
     + '.f3d-res b{color:#FFE08A}.f3d-res span{color:#EAF1FF}'
     + '.f3d-tool{background:rgba(80,130,255,.14);border-color:rgba(120,160,255,.4);color:#DCE8FF}'
+    /* ---------- Coin Toss: DOM 3D coin (fast, no WebGL dependency) ---------- */
+    + '.f3d-domcoin{position:absolute;inset:0;display:none;z-index:5;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:radial-gradient(520px 300px at 50% 38%,#1B2A6B 0%,#0A1230 66%,#040714 100%);perspective:1200px;overflow:hidden}'
+    + '.f3d-domcoin.on{display:flex}'
+    + '.f3d-coin3d{position:relative;width:min(44vw,190px);height:min(44vw,190px);transform-style:preserve-3d;will-change:transform;transition:none}'
+    + '.f3d-coin-face{position:absolute;inset:0;border-radius:50%;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-family:var(--display);font-weight:900;color:#3B2606;border:5px solid #8A5E18;box-shadow:0 14px 30px -12px rgba(0,0,0,.75),inset 0 0 0 7px rgba(255,246,210,.5),inset 0 0 24px rgba(138,94,24,.5);background:radial-gradient(circle at 34% 28%,#FFF6D2 0%,#F3CE62 34%,#C9962B 68%,#8A5E18 100%)}'
+    + '.f3d-coin-face b{font-size:min(22vw,86px);line-height:1;text-shadow:0 2px 0 rgba(255,246,210,.55)}'
+    + '.f3d-coin-face small{font-family:var(--mono);font-size:clamp(8px,2.2vw,11px);letter-spacing:.18em;font-weight:800;color:rgba(59,38,6,.85)}'
+    + '.f3d-coin-face.back{transform:rotateY(180deg)}'
+    + '.f3d-coin-shadow{width:min(32vw,140px);height:16px;border-radius:50%;background:radial-gradient(ellipse at center,rgba(0,0,0,.55),transparent 70%);margin-top:6px}'
+    + '.f3d-domcoin .f3d-coin-hint{font-size:11.5px;color:#BFD6FF;font-weight:700;letter-spacing:.04em;min-height:15px;text-align:center}'
+    + '.f3d-domcoin.win .f3d-coin3d{filter:drop-shadow(0 0 26px rgba(245,197,66,.9))}'
+    + '.f3d-domcoin.lose .f3d-coin3d{filter:drop-shadow(0 0 18px rgba(255,155,138,.55)) saturate(.8)}'
+    + '@media(max-width:760px){.f3d-coin3d{width:min(46vw,150px);height:min(46vw,150px)}.f3d-coin-face b{font-size:min(23vw,68px)}.f3d-coin-shadow{width:min(34vw,110px);height:12px}}'
     /* ---------- FULLSCREEN GAME PLAYING SCREEN ---------- */
     + 'body.f3d-open{overflow:hidden!important;height:100dvh;max-height:100dvh;overscroll-behavior:none}'
     + 'body.f3d-open .nav,body.f3d-open .ticker,body.f3d-open .bnav,body.f3d-open .foot{display:none!important}'
@@ -872,10 +885,16 @@
     var stage = $("f3dStage"); if (!stage) return;
     hideResult();
     S.result = null;
-    var dom = $("f3dDomCards"), dreel = $("f3dDomReel"), dbox = $("f3dDomBox");
+    var dom = $("f3dDomCards"), dreel = $("f3dDomReel"), dbox = $("f3dDomBox"), dcoin = $("f3dDomCoin");
     if (dom) dom.classList.toggle("on", g === "cards");
     if (dreel) dreel.classList.toggle("on", g === "reel");
     if (dbox) dbox.classList.toggle("on", g === "box");
+    if (dcoin) dcoin.classList.toggle("on", g === "coin");
+    if (g === "coin") {
+      var cvsC = stage.querySelector("canvas"); if (cvsC) cvsC.style.display = "none";
+      resetDomCoin();
+      return;
+    }
     if (g === "cards") {
       var cvs = stage.querySelector("canvas"); if (cvs) cvs.style.display = "none";
       resetDomCards();
@@ -894,6 +913,7 @@
     if (dom) dom.classList.remove("on");
     if (dreel) dreel.classList.remove("on");
     if (dbox) dbox.classList.remove("on");
+    if (dcoin) dcoin.classList.remove("on");
     var cvsOld = stage.querySelector("canvas"); if (cvsOld) cvsOld.style.display = "";
     requestAnimationFrame(function () { requestAnimationFrame(function () { loadSceneNow(g); }); });
   }
@@ -992,6 +1012,11 @@
     if (S.mode === "points") {
       var a = $("flAmount"), v = a ? parseInt(a.value, 10) : 0;
       if (!v || v < 1) { msg("Enter the points you want to wager.", "err"); return; }
+      var avTxt = snapText("flAvailable");
+      if (avTxt && /^\d+(\.\d+)?$/.test(avTxt) && parseFloat(avTxt) <= 0) {
+        msg("You have 0 points available to flip. Stake BELIEF NFTs to earn points.", "err");
+        return;
+      }
     } else {
       /* let the app validate the NFT selection and surface its own message */
     }
@@ -1010,7 +1035,7 @@
     sfx.spin(); vibrate(12);
     if (g === "coin") animCoin(); if (g === "reel") animReel(); if (g === "box") animBox(); if (g === "cards") animCards();
     var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
-    try { if (typeof window.__flipOnShow === "function") await Promise.race([window.__flipOnShow(), new Promise(function (r) { setTimeout(r, 2500); })]); } catch (e0) {}
+    try { if (typeof window.__flipOnShow === "function") await Promise.race([window.__flipOnShow(), new Promise(function (r) { setTimeout(r, 350); })]); } catch (e0) {}
     if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
     var btn = S.mode === "points" ? $("flPointsBtn") : $("flNftBtn");
     if (!btn) { busy(false); msg("Connect your wallet to use NFT mode, or switch to Points.", "err"); return; }
@@ -1022,10 +1047,11 @@
       // surface app errors immediately (no NFT selected, wallet rejected, wrong network, …)
       if (!S.result) {
         var errTxt = "";
-        if (S.mode === "points") { var pm = snapText("flPointsMsg"); if (pm && /couldn|can't|cannot|error|failed|not enough|need|invalid|connect|enter|reject|must|first|minimum|maximum/i.test(pm)) errTxt = pm; }
+        if (S.mode === "points") { var pm = snapText("flPointsMsg"); if (pm && /couldn|can't|cannot|error|failed|not enough|only have|available to flip|need|invalid|connect|enter|reject|must|first|minimum|maximum/i.test(pm)) errTxt = pm; }
         else { var nm = snapText("flNftMsg"); if (nm && nm !== S.prevNftMsg && /pick|select|connect|wallet|approve|reject|denied|fail|error|not |can't|couldn|insufficient/i.test(nm)) errTxt = nm; }
         if (errTxt) {
           clearInterval(poll); busy(false);
+          if (g === "coin") resetDomCoin();
           msg(errTxt, "err");
           // stop the reveal animation: clear pending result
           return;
@@ -1039,7 +1065,7 @@
         }
       }
       if (S.result && S.result.outcome === "error") {
-        clearInterval(poll); busy(false); msg(S.result.text, "err"); S.result = null; return;
+        clearInterval(poll); busy(false); if (g === "coin") resetDomCoin(); msg(S.result.text, "err"); S.result = null; return;
       }
       if (S.result) {
         clearInterval(poll);
@@ -1059,26 +1085,83 @@
     }, 120);
   }
 
+  function coinSideNow() {
+    try {
+      var on = document.querySelector("#f3dCoinSide [data-side].on");
+      if (on) return on.getAttribute("data-side") === "tails" ? "tails" : "heads";
+      var leg = document.querySelector('[data-side-group="points"] .side-btn.sel');
+      if (leg) return leg.getAttribute("data-side") === "tails" ? "tails" : "heads";
+    } catch (e) {}
+    return S.coinSide === "tails" ? "tails" : "heads";
+  }
+  function resetDomCoin() {
+    S.coinSide = coinSideNow();
+    var d = $("f3dDomCoin"), c = $("f3dCoin3d");
+    if (d) d.classList.remove("win", "lose");
+    if (c) {
+      c.style.transition = "none";
+      c.style.transform = "rotateY(" + (S.coinSide === "tails" ? 180 : 0) + "deg) rotateX(0deg) translateY(0px)";
+    }
+    var h = $("f3dCoinHint"); if (h) h.textContent = "Choose Heads or Tails, then press Toss Coin";
+    if (S.coinRaf) { cancelAnimationFrame(S.coinRaf); S.coinRaf = 0; }
+  }
   function animCoin() {
-    var a = S.assets; if (!a || !a.group) return;
-    var t0 = performance.now(), dur = 1400, landed = false;
+    var d = $("f3dDomCoin"), c = $("f3dCoin3d"), hint = $("f3dCoinHint");
+    if (!d || !c) return;
+    if (S.coinRaf) { cancelAnimationFrame(S.coinRaf); S.coinRaf = 0; }
+    d.classList.remove("win", "lose");
+    var picked = coinSideNow();
+    S.coinSide = picked;
+    if (hint) hint.textContent = "Tossing…";
+    var t0 = performance.now();
+    var landed = false, spinning = true, settleSide = 0;
+    var fromY = picked === "tails" ? Math.PI : 0;
+    var spins = 6;
+    function land() {
+      if (landed) return;
+      landed = true;
+      var out = S.result && S.result.outcome;
+      var win = out !== "lose";
+      // Win lands on the called side; lose lands on the opposite side.
+      var finalSide = win ? picked : (picked === "heads" ? "tails" : "heads");
+      var targetY = (finalSide === "tails" ? Math.PI : 0) + Math.PI * 2 * spins;
+      var fromY2 = fromY + Math.PI * 2 * spins;
+      var s0 = performance.now(), dur = 650;
+      (function settle() {
+        var q = Math.min(1, (performance.now() - s0) / dur);
+        var e = 1 - Math.pow(1 - q, 3);
+        var y = fromY2 + (targetY - fromY2) * e;
+        var x = Math.sin(q * Math.PI) * 0.18;
+        var lift = Math.sin(q * Math.PI) * 22;
+        c.style.transform = "translateY(" + (-lift) + "px) rotateY(" + y + "deg) rotateX(" + (x * 57.3) + "deg)";
+        if (q < 1) S.coinRaf = requestAnimationFrame(settle);
+        else {
+          c.style.transform = "rotateY(" + (finalSide === "tails" ? 180 : 0) + "deg)";
+          d.classList.add(win ? "win" : "lose");
+          if (hint) hint.textContent = finalSide === "tails" ? "Landed on TAILS" : "Landed on HEADS";
+          sfx.land(); vibrate(win ? [18, 35, 25] : 30);
+        }
+      })();
+    }
     (function frame() {
-      var p = Math.min(1, (performance.now() - t0) / dur);
+      var p = Math.min(1, (performance.now() - t0) / 1350);
       var ease = 1 - Math.pow(1 - p, 2.2);
-      a.group.rotation.y = ease * 7 * Math.PI * 2;
-      a.group.rotation.x = Math.sin(p * Math.PI) * 0.35;
-      a.group.position.y = 0.1 + Math.sin(Math.PI * p) * 1.05;
-      if (p >= 1 && !landed) {
-        landed = true; sfx.land(); vibrate(22);
-        a.group.rotation.x = 0; a.group.position.y = 0.1;
-        var settle = function () {
-          var side = (S.result && S.result.outcome === "lose") ? 1 : 0;
-          var from = a.group.rotation.y, to = Math.round(from / (Math.PI * 2)) * Math.PI * 2 + side * Math.PI, s0 = performance.now();
-          (function tick() { var q = Math.min(1, (performance.now() - s0) / 400); a.group.rotation.y = from + (to - from) * (1 - Math.pow(1 - q, 3)); if (q < 1) requestAnimationFrame(tick); })();
-        };
-        if (S.result) settle(); else { var w = setInterval(function () { if (S.result) { clearInterval(w); settle(); } }, 60); }
+      var y = fromY + ease * Math.PI * 2 * spins;
+      var x = Math.sin(p * Math.PI) * 0.42;
+      var lift = Math.sin(p * Math.PI) * Math.min(90, (d.clientHeight || 240) * 0.22);
+      c.style.transform = "translateY(" + (-lift) + "px) rotateY(" + y + "deg) rotateX(" + (x * 57.3) + "deg)";
+      if (p < 1) {
+        S.coinRaf = requestAnimationFrame(frame);
+      } else if (spinning) {
+        // Keep spinning slowly until the result is known (max ~4s), then land.
+        var t1 = performance.now();
+        (function wait() {
+          if (S.result) { land(); return; }
+          if (performance.now() - t1 > 4000) { land(); return; }
+          c.style.transform = "translateY(0px) rotateY(" + (fromY + Math.PI * 2 * spins + (performance.now() - t1) * 0.006) + "deg)";
+          S.coinRaf = requestAnimationFrame(wait);
+        })();
       }
-      if (p < 1) requestAnimationFrame(frame);
     })();
   }
   function paintBoxOutcome(out) {
@@ -1300,7 +1383,7 @@
       + '    <span class="f3d-gtitle" id="f3dGTitle"></span>'
       + '    <span class="f3d-bal" id="f3dBal">0 pts</span>'
       + '  </div>'
-      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div>'
+      + '  <div class="f3d-stage" id="f3dStage"><div class="f3d-fb" id="f3dFb"></div><div class="f3d-domcoin" id="f3dDomCoin"><div class="f3d-coin3d" id="f3dCoin3d"><div class="f3d-coin-face front"><b>B</b><small>HEADS</small></div><div class="f3d-coin-face back"><b>B</b><small>TAILS</small></div></div><div class="f3d-coin-shadow"></div><div class="f3d-coin-hint" id="f3dCoinHint">Choose Heads or Tails, then press Toss Coin</div></div>'
       + '    <div class="f3d-domreel" id="f3dDomReel"><div class="f3d-reel-top"><span class="f3d-ochip">Belief NFT</span><span class="f3d-ochip">+3</span><span class="f3d-ochip">+6</span><span class="f3d-ochip on">+9</span><span class="f3d-ochip">+12</span><span class="f3d-ochip">+15</span><span class="f3d-ochip">Lose</span></div><div class="f3d-reelbox"><div class="f3d-reelstrip"><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-1.jpeg" alt="Belief NFT"><span>NFT</span></div></div><div class="f3d-rcol"><div class="f3d-rtile pts">+9<small>PTS</small></div></div><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-2.jpeg" alt="Belief NFT"><span>NFT</span></div></div><div class="f3d-rcol"><div class="f3d-rtile pts">+15<small>PTS</small></div></div><div class="f3d-rcol"><div class="f3d-rtile nft"><img src="art-3.jpeg" alt="Belief NFT"><span>NFT</span></div></div></div><div class="f3d-reel-lever"><b></b>SPIN</div></div><div class="f3d-reel-hint">Press Start Rolling to spin the prize reels</div></div>'
       + '    <div class="f3d-dombox" id="f3dDomBox"><div class="f3d-chests"><div class="f3d-chest" data-box="0"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div><div class="f3d-chest" data-box="1"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div><div class="f3d-chest" data-box="2"><div class="f3d-chest-base"></div><div class="f3d-chest-lid"></div><div class="f3d-chest-q">?</div><div class="f3d-chest-reward"></div></div></div><div class="f3d-domhint" id="f3dBoxHint">Pick a chest to open</div></div>'
       + '    <div class="f3d-domcards" id="f3dDomCards"><div class="f3d-dcard" data-dc="0"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="1"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dcard" data-dc="2"><div class="f3d-dface f3d-dback"><b>B</b><em>BELIEF</em></div><div class="f3d-dface f3d-dfront"><b>?</b><span>pick</span></div></div><div class="f3d-dhint" id="f3dCardHint">Tap a card to pick it</div></div><div class="f3d-res" id="f3dRes"></div></div>'
@@ -1362,6 +1445,11 @@
         try {
           document.querySelectorAll('[data-side-group] [data-side="' + side + '"]').forEach(function (leg) { leg.click(); });
         } catch (e) {}
+        S.coinSide = side === "tails" ? "tails" : "heads";
+        if (!S.busy) {
+          var c3 = $("f3dCoin3d");
+          if (c3) { c3.style.transition = "transform .35s cubic-bezier(.2,.8,.2,1)"; c3.style.transform = "rotateY(" + (S.coinSide === "tails" ? 180 : 0) + "deg)"; }
+        }
         sfx.card(); vibrate(6);
         msg(side === "tails" ? "Tails selected." : "Heads selected.", "ok");
       });
