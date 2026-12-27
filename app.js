@@ -1054,11 +1054,12 @@ async function jsonp(params, timeoutMs) {
     if (v === undefined || v === null) return;
     flat[k] = Array.isArray(v) ? v.join(" | ") : (typeof v === "object" ? JSON.stringify(v) : String(v));
   });
+  flat._ts = String(Date.now());
   const qs = new URLSearchParams(flat);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs || 20000);
   try {
-    const res = await fetch(CONFIG.endpoint + (CONFIG.endpoint.indexOf("?") === -1 ? "?" : "&") + qs.toString(), { method: "GET", signal: ctrl.signal });
+    const res = await fetch(CONFIG.endpoint + (CONFIG.endpoint.indexOf("?") === -1 ? "?" : "&") + qs.toString(), { method: "GET", cache: "no-store", signal: ctrl.signal });
     if (!res.ok) throw new Error("Backend HTTP " + res.status);
     const txt = await res.text();
     try { return JSON.parse(txt); } catch { var snip = String(txt || "").replace(/\s+/g, " ").slice(0, 140); throw new Error("Backend error: " + (snip || "unexpected response")); }
@@ -1086,6 +1087,7 @@ async function postBackend(params, timeoutMs) {
   try {
     const res = await fetch(CONFIG.endpoint, {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(params || {}),
       signal: ctrl.signal,
@@ -1825,7 +1827,7 @@ function normalizeSettings(s) {
 
 let currentSettings = defaultSettings();
 let _settingsCacheAt = 0;
-const SETTINGS_TTL = 15000;
+const SETTINGS_TTL = 4000;
 
 async function loadSettings(force) {
   if (!force && _settingsCacheAt && (Date.now() - _settingsCacheAt) < SETTINGS_TTL) return currentSettings;
@@ -1851,7 +1853,7 @@ function localClaims() {
 
 let _statsCache = null, _statsCacheAt = 0;
 async function getStats(force) {
-  if (!force && _statsCache && (Date.now() - _statsCacheAt) < 10000) return _statsCache;
+  if (!force && _statsCache && (Date.now() - _statsCacheAt) < 4000) return _statsCache;
   if (CONFIG.endpoint) {
     try {
       const r = await jsonp({ action: "stats" });
@@ -2011,6 +2013,82 @@ function _decodeOwnerOfResults(hex, ids) {
 let _totalSupplyMemo = null;
 const _totalSupplyByContract = {};
 const _ownedCache = {};
+const MAX_SUPPLY = 2222;
+const SUPPLY_CACHE_KEY = "belief_supply_v1";
+const _supplyCache = { total: null, at: 0, inflight: null, gen: 0 };
+(function _restoreSupplyCache() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SUPPLY_CACHE_KEY) || "null");
+    if (o && typeof o.total === "number" && o.total >= 0 && o.total <= 100000) {
+      _supplyCache.total = o.total;
+      _supplyCache.at = Number(o.at) || 0;
+      _totalSupplyMemo = o.total;
+      _totalSupplyByContract[String(CONFIG.contract || "").toLowerCase()] = o.total;
+    }
+  } catch (e) {}
+})();
+function applySupplyToDom(total) {
+  if (typeof total !== "number" || !isFinite(total) || total < 0) return;
+  const remaining = Math.max(0, Math.min(MAX_SUPPLY, Math.round(total)));
+  const burned = Math.max(0, MAX_SUPPLY - remaining);
+  const elS = document.getElementById("statSupply");
+  if (elS) { elS.textContent = remaining.toLocaleString("en-US"); elS.dataset.live = "1"; elS.removeAttribute("data-count"); }
+  const elH = document.getElementById("statSupplyHero");
+  if (elH) elH.textContent = remaining.toLocaleString("en-US");
+  const elB = document.getElementById("statBurned");
+  if (elB) { elB.textContent = burned.toLocaleString("en-US"); elB.dataset.live = "1"; }
+  _totalSupplyMemo = total;
+  _totalSupplyByContract[String(CONFIG.contract || "").toLowerCase()] = total;
+}
+function invalidateSupplyCache() {
+  _supplyCache.at = 0;
+  _supplyCache.inflight = null;
+  _supplyCache.gen++;
+  try { _rpcCache.delete("totalSupplyLive"); } catch (e) {}
+}
+function refreshTotalSupply(force) {
+  const now = Date.now();
+  if (!force && _supplyCache.total != null && (now - _supplyCache.at) < 8000) {
+    applySupplyToDom(_supplyCache.total);
+    return Promise.resolve(_supplyCache.total);
+  }
+  if (_supplyCache.inflight) return _supplyCache.inflight;
+  const gen = _supplyCache.gen;
+  const p = (async () => {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const raw = await ethCallRpc(CONFIG.contract, "0x18160ddd", {
+          timeout: 5000,
+          cacheKey: force ? null : "totalSupplyLive",
+          ttl: force ? 0 : 8000,
+          dedupeKey: "totalSupply:" + attempt + ":" + (force ? Date.now() : "std")
+        });
+        if (typeof raw === "string" && /^0x[0-9a-fA-F]+$/.test(raw)) {
+          const total = Number(BigInt(raw));
+          if (total > 0 && total <= 100000) {
+            if (gen !== _supplyCache.gen) return _supplyCache.total;
+            _supplyCache.total = total;
+            _supplyCache.at = Date.now();
+            try { localStorage.setItem(SUPPLY_CACHE_KEY, JSON.stringify({ total: total, at: _supplyCache.at })); } catch (e2) {}
+            applySupplyToDom(total);
+            return total;
+          }
+        }
+      } catch (e) { lastErr = e; }
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 300 + attempt * 450));
+    }
+    if (_supplyCache.total != null) { applySupplyToDom(_supplyCache.total); return _supplyCache.total; }
+    throw lastErr || new Error("Could not read total supply");
+  })();
+  _supplyCache.inflight = p;
+  p.then(() => { if (_supplyCache.inflight === p) _supplyCache.inflight = null; }, () => { if (_supplyCache.inflight === p) _supplyCache.inflight = null; });
+  return p;
+}
+async function getTotalSupply(force) {
+  try { return await refreshTotalSupply(force); }
+  catch (e) { return _supplyCache.total != null ? _supplyCache.total : MAX_SUPPLY; }
+}
 async function fetchOwnedTokenIds(wallet, contract) {
   const me = String(wallet || "").toLowerCase();
   if (!EVM.test(me)) return [];
@@ -2019,13 +2097,9 @@ async function fetchOwnedTokenIds(wallet, contract) {
   const cached = _ownedCache[cacheKey];
   if (cached && Date.now() - cached.at < 30000) return cached.ids.slice();
   const call = (to, data, timeoutMs) => ethCallRpc(to, data, { timeout: timeoutMs || 8000 });
-  let total = _totalSupplyByContract[caddr.toLowerCase()];
-  if (!total) {
-    const raw = await call(caddr, "0x18160ddd", 5000);
-    total = Number(BigInt(raw || "0x0"));
-    if (!total || total > 50000) total = 2222;
-    _totalSupplyByContract[caddr.toLowerCase()] = total;
-  }
+  let total = await getTotalSupply();
+  if (!total || total > 50000) total = MAX_SUPPLY;
+  _totalSupplyByContract[caddr.toLowerCase()] = total;
   const CHUNK = 400;
   const chunks = [];
   for (let start = 1; start <= total; start += CHUNK) {
@@ -2385,6 +2459,9 @@ $$("[data-scroll]").forEach((a) => {
    HOME view — reel, gallery, counters, reveal, marquee
    ========================================================== */
 (function homeInit() {
+  // Paint the last known supply immediately, then refresh from chain in parallel with everything else.
+  if (_supplyCache.total != null) applySupplyToDom(_supplyCache.total);
+  refreshTotalSupply(false).catch(() => {});
   const v = $("#reelVideo");
   if (v) {
     const s1 = document.createElement("source");
@@ -2450,18 +2527,9 @@ $$("[data-scroll]").forEach((a) => {
       if (statF) statF.textContent = "—";
       if (statG) statG.textContent = "—";
     }
-    // Current total supply — decreases as NFTs are burned (live from the contract).
-    try {
-      const rawSupply = await ethCallRpc(CONFIG.contract, "0x18160ddd", { timeout: 5000, cacheKey: "totalSupplyLive", ttl: 10000 });
-      if (typeof rawSupply === "string" && rawSupply !== "0x") {
-        const sup = Number(BigInt(rawSupply));
-        const elS = $("#statSupply");
-        if (elS && sup > 0 && sup <= 2222) {
-          elS.textContent = sup.toLocaleString("en-US");
-          elS.removeAttribute("data-count");
-        }
-      }
-    } catch (eSup) { /* keep default 2,222 */ }
+    // Current total supply — updates automatically as NFTs are burned (live from the contract).
+    if (_supplyCache.total != null) applySupplyToDom(_supplyCache.total);
+    try { await refreshTotalSupply(false); } catch (eSup) { /* keep last known supply */ }
     // Total NFTs staked in the staking contract (live from chain).
     try {
       const sa = stakingContractAddr();
@@ -2477,10 +2545,13 @@ $$("[data-scroll]").forEach((a) => {
 
     if (!wrap) return;
     if (!live.length) {
-      wrap.innerHTML = '<span class="token-empty">No live projects right now — check back soon.</span>';
+      if (wrap.dataset.sig !== "empty") {
+        wrap.dataset.sig = "empty";
+        wrap.innerHTML = '<span class="token-empty">No live projects right now — check back soon.</span>';
+      }
       return;
     }
-    wrap.innerHTML = live.map((p) => {
+    const html = live.map((p) => {
       const th = projectThresholds(p);
       const logo = p.logo ? '<img class="pc-logo" src="' + esc(p.logo) + '" alt="' + esc(p.name) + ' logo" loading="lazy">' : "";
       const bits = [];
@@ -2507,23 +2578,42 @@ $$("[data-scroll]").forEach((a) => {
       }
       return projectCardSplitHtml(p, "Live", "live", bits.join(" · "), "Claim your spot", true, ' data-home-project="' + esc(p.id) + '"');
     }).join("");
+    if (wrap.dataset.sig === html) return;
+    wrap.dataset.sig = html;
+    wrap.innerHTML = html;
     $$("[data-home-project]", wrap).forEach((el) => {
       el.addEventListener("click", () => {
-        window.__claimPreselect = el.dataset.homeProject;
+        const pid = el.dataset.homeProject;
+        if (window.__openClaimSpotModal) { window.__openClaimSpotModal({ projectId: pid, mode: "claim" }); return; }
+        window.__claimPreselect = pid;
         navigateTo("claim");
       });
     });
   })();
+  window.__homeLiveRefresh = loadHomeLive;
+  // Keep supply/burn counters and live project cards fresh automatically.
+  setInterval(() => {
+    if (document.hidden) return;
+    refreshTotalSupply(false).catch(() => {});
+    if (currentRoute === "home") loadHomeLive();
+  }, 12000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    refreshTotalSupply(false).catch(() => {});
+    if (currentRoute === "home") loadHomeLive();
+  });
 
   // counters
-  const nodes = $$("[data-count]");
+  const nodes = $$("[data-count]").filter((n) => n.id !== "statSupply" && n.dataset.live !== "1");
   if (reduceMotion) {
     nodes.forEach((n) => (n.textContent = fmt(+n.dataset.count)));
   } else {
     const io = new IntersectionObserver((entries) => {
       entries.forEach((en) => {
         if (!en.isIntersecting) return;
-        const el = en.target, target = +el.dataset.count;
+        const el = en.target;
+        if (el.id === "statSupply" || el.dataset.live === "1") { io.unobserve(el); return; }
+        const target = +el.dataset.count;
         const start = performance.now(), dur = 1100;
         function step(t) {
           const p = Math.min(1, (t - start) / dur);
@@ -2723,7 +2813,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
     const order = { live: 0, soon: 1, ended: 2 };
     const sorted = projects.slice().sort((a, b) => (order[projectStatus(a)] - order[projectStatus(b)]));
-    C.projectList.innerHTML = sorted.map((p) => {
+    const html = sorted.map((p) => {
       const eff = projectStatus(p);
       const si = statusInfo(eff);
       const live = eff === "live";
@@ -2755,10 +2845,15 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const logo = p.logo ? '<img class="pc-logo" src="' + esc(p.logo) + '" alt="' + esc(p.name) + ' logo" loading="lazy">' : "";
       return projectCardSplitHtml(p, si.label, si.cls, caps.join(" · "), live ? "Claim your spot" : "", live, attrs) + (live ? "" : "");
     }).join("");
+    if (C.projectList.dataset.sig === html) return;
+    C.projectList.dataset.sig = html;
+    C.projectList.innerHTML = html;
     $$("[data-project]", C.projectList).forEach((el) => {
       el.addEventListener("click", () => {
         const p = projects.find((x) => x.id === el.dataset.project);
-        if (p) selectProject(p);
+        if (!p) return;
+        if (window.__openClaimSpotModal) window.__openClaimSpotModal({ projectId: p.id, mode: "claim" });
+        else selectProject(p);
       });
     });
   }
@@ -2882,6 +2977,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     C.sideFcfs.textContent = pc.fcfs;
     C.sideGtdCap.textContent = selectedProject.gtdCap ? selectedProject.gtdCap : "∞";
     C.sideFcfsCap.textContent = selectedProject.fcfsCap ? selectedProject.fcfsCap : "∞";
+    const th = projectThresholds(selectedProject);
     try {
       const sp = projectSpotMode(selectedProject);
       const sg = $("#sideGtdRow"), sf = $("#sideFcfsRow"), ss = $("#sideSpotRow");
@@ -2893,7 +2989,6 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const scc = $("#sideSpotCap"); if (scc) scc.textContent = selectedProject.spotCap ? selectedProject.spotCap : "∞";
       const spp = $("#sideSpotPts"); if (spp) { spp.hidden = !selectedProject.spotPoints; spp.textContent = selectedProject.spotPoints ? "or " + selectedProject.spotPoints + "+ staking points" : ""; }
     } catch (e) {}
-    const th = projectThresholds(selectedProject);
     const gt = $("#sideGtdTh"), ft = $("#sideFcfsTh");
     if (gt) gt.textContent = th.gtd + "+";
     if (ft) ft.textContent = th.fcfs + "+";
@@ -2963,8 +3058,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     C.blockedBox.hidden = false;
     if (C.burnBox) C.burnBox.hidden = true;
     if (C.buyNftBtn) {
-      const url = CONFIG.openseaUrl || "";
-      C.buyNftBtn.hidden = !(badge === "Not eligible" && url);
+      const url = CONFIG.openseaUrl || "https://opensea.io/collection/belief-faith-identity";
+      C.buyNftBtn.hidden = !url;
       if (url) C.buyNftBtn.href = url;
     }
     C.blockedBadge.textContent = badge;
@@ -3087,6 +3182,12 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const burnedSet = new Set(ids.map(String));
       const remaining = (ctx.tokenIds || []).filter((id) => !burnedSet.has(String(id)));
       const newCount = Math.max(0, ctx.count - ids.length);
+      // Burn confirmed on-chain: refresh supply/burned counters and drop stale caches immediately.
+      invalidateSupplyCache();
+      try { delete _ownedCache[String(ctx.wallet || "").toLowerCase() + ":" + String(CONFIG.contract || "").toLowerCase()]; } catch (e) {}
+      try { localStorage.removeItem(BAL_CACHE_KEY); } catch (e) {}
+      refreshTotalSupply(true).catch(() => {});
+      if (window.__homeLiveRefresh) { try { window.__homeLiveRefresh(); } catch (e) {} }
       verified = {
         wallet: ctx.wallet,
         count: newCount,
@@ -3429,18 +3530,13 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   async function fetchBalance(addr) {
     const data = "0x70a08231" + addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
     const caddr = CONFIG.contract;
-    const needSupply = !_totalSupplyByContract[caddr.toLowerCase()];
-    const calls = [{ id: 1, method: "eth_call", params: [{ to: caddr, data: data }, "latest"] }];
-    if (needSupply) calls.push({ id: 2, method: "eth_call", params: [{ to: caddr, data: "0x18160ddd" }, "latest"] });
-    const out = await beliefRpcBatch(calls, { timeout: 5000 });
-    if (!/^0x[0-9a-fA-F]+$/.test(out[0])) throw new Error("Unexpected RPC response");
-    const bal = parseInt(out[0], 16);
+    const [balRes] = await Promise.all([
+      ethCallRpc(caddr, data, { timeout: 5000, cacheKey: "bal:" + String(addr).toLowerCase() + ":" + caddr.toLowerCase(), ttl: 4000 }),
+      refreshTotalSupply(false).catch(() => null)
+    ]);
+    if (typeof balRes !== "string" || !/^0x[0-9a-fA-F]+$/.test(balRes)) throw new Error("Unexpected RPC response");
+    const bal = parseInt(balRes, 16) || 0;
     storeBalance(addr, bal);
-    if (needSupply && out[1]) {
-      let total = Number(BigInt(out[1] || "0x0"));
-      if (!total || total > 50000) total = 2222;
-      _totalSupplyByContract[caddr.toLowerCase()] = total;
-    }
     return bal;
   }
 
@@ -4112,10 +4208,34 @@ window.addEventListener("pageshow", () => taskCountdownRun());
 
   C.connectBtn.hidden = false;
 
+  // Soft refresh: pick up backend settings/count changes without resetting the wallet/tasks.
+  window.__claimSoftRefresh = async function () {
+    if (currentRoute !== "claim") return;
+    settings = await loadSettings(true);
+    const next = normalizeProjects(settings.projects);
+    const listChanged = JSON.stringify(next.map((p) => [p.id, p.name, p.description, p.status, p.gtdCap, p.fcfsCap, p.spotCap, p.gtdThreshold, p.fcfsThreshold, p.spotThreshold, p.gtdPoints, p.fcfsPoints, p.spotPoints, p.spotMode, p.endAt, p.logo, p.xUrl, p.rtUrl, p.burnEnabled, p.burnPct, p.tasks])) !== JSON.stringify(projects.map((p) => [p.id, p.name, p.description, p.status, p.gtdCap, p.fcfsCap, p.spotCap, p.gtdThreshold, p.fcfsThreshold, p.spotThreshold, p.gtdPoints, p.fcfsPoints, p.spotPoints, p.spotMode, p.endAt, p.logo, p.xUrl, p.rtUrl, p.burnEnabled, p.burnPct, p.tasks]));
+    projects = next;
+    if (listChanged) renderProjects();
+    await loadStats();
+    if (selectedProject) {
+      const fresh = projects.find((p) => p.id === selectedProject.id);
+      if (fresh && projectStatus(fresh) === "live") {
+        selectedProject = fresh;
+        paintSideReqs(selectedProject);
+        paintProjectCounts();
+      } else if (!fresh || projectStatus(fresh) !== "live") {
+        backToProjects();
+        renderProjects();
+      }
+    }
+  };
   // Auto-close projects when their end time passes while the page is open.
   setInterval(() => {
-    if (currentRoute === "claim" && projects.length) renderProjects();
-  }, 30000);
+    if (currentRoute === "claim" && projects.length) {
+      if (window.__claimSoftRefresh) window.__claimSoftRefresh().catch(() => {});
+      else renderProjects();
+    }
+  }, 12000);
 
   window.__claimOnShow = async function () {
     settings = await loadSettings();
@@ -4125,17 +4245,34 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     if (!C.wallet.value.trim() && window.BeliefWallet && window.BeliefWallet.getAccount()) {
       C.wallet.value = window.BeliefWallet.getAccount();
     }
+    let preselectedNow = false;
     if (window.__claimPreselect) {
       const want = window.__claimPreselect;
       window.__claimPreselect = null;
       const target = projects.find((p) => p.id === want && projectStatus(p) === "live");
-      if (target) { selectedProject = target; selectProject(target); }
+      if (target) {
+        preselectedNow = true;
+        selectedProject = target;
+        selectProject(target);
+        const wp = window.__claimWalletPreselect;
+        window.__claimWalletPreselect = null;
+        if (wp) {
+          C.wallet.value = wp;
+          try { verify(); } catch (e) {}
+        }
+      }
     }
     if (selectedProject) {
       const fresh = projects.find((p) => p.id === selectedProject.id);
-      if (fresh && projectStatus(fresh) === "live") { selectProject(fresh); }
-      else backToProjects();
-    } else {
+      if (fresh && projectStatus(fresh) === "live") {
+        selectedProject = fresh;
+        if (!preselectedNow) {
+          // Refresh requirements/counts without resetting the current wallet/task state.
+          paintSideReqs(selectedProject);
+          paintProjectCounts();
+        }
+      } else backToProjects();
+    } else if (!preselectedNow) {
       try { await claimRestoreResume(); } catch (e) {}
     }
   };
@@ -4175,6 +4312,16 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     refreshSubmit();
   }
 
+  window.__claimOpenWith = function (projectId, wallet) {
+    window.__claimPreselect = projectId || "";
+    window.__claimWalletPreselect = wallet || "";
+    if (currentRoute === "claim") {
+      try { window.__claimOnShow(); } catch (e) {}
+    } else {
+      navigateTo("claim");
+    }
+  };
+
   (async function init() {
     settings = await loadSettings();
     projects = normalizeProjects(settings.projects);
@@ -4202,7 +4349,6 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   let account = (window.BeliefWallet && window.BeliefWallet.getAccount()) || null;
   let ownedIds = [];
   let stakeCount = 0;
-  let totalSupplyCache = null;
 
   function pad32(hex) { return hex.replace(/^0x/, "").toLowerCase().padStart(64, "0"); }
   function encAddress(a) { return pad32(a); }
@@ -4384,12 +4530,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
     listEl.textContent = "Reading the BELIEF contract for the NFTs you hold…";
     try {
-      if (totalSupplyCache === null) {
-        const raw = await rpcCallOnce(CONFIG.contract, "0x18160ddd", 15000);
-        totalSupplyCache = Number(hexToBigInt(raw));
-        if (!totalSupplyCache || totalSupplyCache > 20000) totalSupplyCache = 2222;
-      }
-      const total = totalSupplyCache;
+      let total = await getTotalSupply();
+      if (!total || total > 20000) total = MAX_SUPPLY;
       const me = account.toLowerCase();
       const found = [];
       const CHUNK = 400;
@@ -9980,6 +10122,63 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     })();
   }
 
+  function cpCampaignSig(c) {
+    if (!c) return "";
+    return JSON.stringify([c.name, c.description, c.logo, c.xUrl, c.status, c.endAt, c.reqMin, c.reqPoints, c.reqContract, c.reqChain, c.solMint, c.reqBurn, c.reqBurnPct, c.gtdCount, c.fcfsCount, c.gtdMin, c.fcfsMin, c.gtdUsed, c.fcfsUsed, c.totalClaims, c.discordGuildId, c.tasks]);
+  }
+  function cpPaintHeader() {
+    const c = cp.camp; if (!c) return;
+    const title = document.getElementById("cpTitle");
+    const desc = document.getElementById("cpDesc");
+    const chips = document.getElementById("cpChips");
+    const logo = document.getElementById("cpLogo");
+    const pct = document.getElementById("cpHeadPct");
+    const eyebrow = document.getElementById("cpEyebrow");
+    if (title) title.textContent = c.name || "Campaign";
+    if (desc) desc.textContent = c.description || "";
+    if (eyebrow) eyebrow.textContent = "Holder campaign · Robinhood Chain";
+    if (logo) {
+      if (c.logo) { logo.src = c.logo; logo.alt = (c.name || "Campaign") + " logo"; logo.hidden = false; }
+      else { logo.hidden = true; logo.removeAttribute("src"); }
+    }
+    const live = String(c.status || "").toLowerCase() === "live" && !cpEnded(c);
+    const gtdLeft = Number(c.gtdCount) > 0 ? Math.max(0, Number(c.gtdCount) - (Number(c.gtdUsed) || 0)) : null;
+    const fcfsLeft = Number(c.fcfsCount) > 0 ? Math.max(0, Number(c.fcfsCount) - (Number(c.fcfsUsed) || 0)) : null;
+    if (chips) {
+      chips.innerHTML =
+        '<span class="chip-tag ' + (live ? "ok" : "") + '"><i></i>' + (live ? "Live" : (cpEnded(c) ? "Ended" : statusLabel(c.status))) + '</span>' +
+        (gtdLeft !== null ? '<span class="chip-tag"><i></i>' + spotLeftLabel("GTD", c.gtdCount, 0) + '</span>' : "") +
+        (fcfsLeft !== null ? '<span class="chip-tag"><i></i>' + spotLeftLabel("FCFS", c.fcfsCount, 0) + '</span>' : "") +
+        '<span class="chip-tag"><i></i>' + joinedLabel(c.totalClaims) + '</span>' +
+        '<span class="chip-tag"><i></i>Chain ID 4,663</span>';
+      if (c.xUrl) chips.innerHTML += '<a class="chip" href="' + esc(c.xUrl) + '" target="_blank" rel="noopener">Campaign on X ↗</a>';
+    }
+    if (pct) pct.textContent = live ? "Claim open" : (cpEnded(c) ? "Ended" : statusLabel(c.status));
+  }
+  window.__campaignSoftRefresh = async function () {
+    if (currentRoute !== "campaign" || !cp.slug || !cp.camp) return;
+    const slug = cp.slug;
+    let r;
+    try { r = await jsonp({ action: "getCampaign", slug: slug }); } catch (e) { return; }
+    if (!r || !r.ok || !r.campaign || cp.slug !== slug) return;
+    const fresh = r.campaign;
+    const prev = cp.camp;
+    campOneCacheWrite(slug, fresh);
+    const structural = cpCampaignSig(fresh) !== cpCampaignSig(prev);
+    cp.camp = fresh;
+    if (structural && !cp.submitting) {
+      const body = document.getElementById("cpBody");
+      const wEl = body && body.querySelector("#cpWallet");
+      const hEl = body && body.querySelector("#cpHandleInput");
+      const wVal = wEl ? wEl.value : "";
+      const hVal = hEl ? hEl.value : "";
+      renderCampaign();
+      const w2 = document.getElementById("cpWallet"); if (w2 && wVal) w2.value = wVal;
+      const h2 = document.getElementById("cpHandleInput"); if (h2 && hVal) h2.value = hVal;
+    } else {
+      cpPaintHeader();
+    }
+  };
   function fmtShort(iso) {
     const d = new Date(iso);
     if (isNaN(d)) return "";
@@ -10170,6 +10369,20 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const hs0 = document.getElementById("cpHandleStep");
       if (ts0) ts0.hidden = false;
       if (hs0) hs0.hidden = false;
+    }
+    if (cp.verified) {
+      const v = cp.verified;
+      const vbox = document.getElementById("cpVerifyResult");
+      if (vbox && !noReq && v.tier !== "spot") {
+        vbox.hidden = false;
+        const cnt = document.getElementById("cpCount"); if (cnt) cnt.textContent = String(v.count);
+        const cntLabel = document.getElementById("cpCountLabel"); if (cntLabel) cntLabel.textContent = "NFT" + (v.count === 1 ? "" : "s") + " held";
+        const badge = document.getElementById("cpTierBadge"); if (badge) { badge.textContent = cpTierLabel(v.tier); badge.className = "tier-badge " + v.tier; }
+        const addr = document.getElementById("cpVerifiedAddr"); if (addr) addr.textContent = (v.chain === "solana" ? "Solana · " : "EVM · ") + v.wallet;
+        const copy = document.getElementById("cpVerifyCopy"); if (copy) copy.innerHTML = "Verified on-chain. You qualify for a <b>" + (v.tier === "gtd" ? "guaranteed (GTD)" : "first-come (FCFS)") + "</b> spot for <b>" + esc(c.name) + "</b>.";
+      }
+      const ts = document.getElementById("cpTaskStep"); if (ts) ts.hidden = false;
+      const hs = document.getElementById("cpHandleStep"); if (hs) hs.hidden = false;
     }
     cpRefreshSubmit();
     cpRestoreResume();
@@ -10471,7 +10684,12 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         }
         if (!done) throw new Error("Burn transaction is taking a while to confirm — check your wallet or explorer.");
       }
-      cp.verified = { wallet: v.wallet, count: v.count, points: v.points, tier: v.tier, burn: { count: v.burnCount, pct: v.burnPct, txHashes: hashes } };
+      invalidateSupplyCache();
+      try { delete _ownedCache[String(v.wallet || "").toLowerCase() + ":" + String(v.contract || CONFIG.contract || "").toLowerCase()]; } catch (e) {}
+      try { localStorage.removeItem(BAL_CACHE_KEY); } catch (e) {}
+      refreshTotalSupply(true).catch(() => {});
+      if (window.__homeLiveRefresh) { try { window.__homeLiveRefresh(); } catch (e) {} }
+      cp.verified = { wallet: v.wallet, count: Math.max(0, v.count - v.burnCount), points: v.points, tier: v.tier, burn: { count: v.burnCount, pct: v.burnPct, txHashes: hashes } };
       const burnBox = document.getElementById("cpBurnBox");
       if (burnBox) burnBox.hidden = true;
       const vbox = document.getElementById("cpVerifyResult");
@@ -10481,7 +10699,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       const addr = document.getElementById("cpVerifiedAddr");
       const copy = document.getElementById("cpVerifyCopy");
       if (vbox) vbox.hidden = false;
-      if (cnt) cnt.textContent = String(v.count);
+      if (cnt) cnt.textContent = String(cp.verified.count);
       if (cntLabel) cntLabel.textContent = "NFTs held";
       if (badge) { badge.textContent = cpTierLabel(v.tier); badge.className = "tier-badge " + v.tier; }
       if (addr) addr.textContent = v.wallet;
@@ -11096,11 +11314,15 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const g = campTabCounts(_campAll);
     const counts = { all: _campAll.length, live: g.live.length, soon: g.soon.length, ended: g.ended.length };
     const defs = [["all", "All"], ["live", "Live"], ["soon", "Coming soon"], ["ended", "Ended"]];
-    tabs.innerHTML = defs.map((d) =>
+    const html = defs.map((d) =>
       '<button class="camp-tab' + (_campTab === d[0] ? " on" : "") + '" type="button" data-camp-tab="' + d[0] + '">' +
       esc(d[1]) + ' <span class="camp-tab-n">' + counts[d[0]] + '</span></button>').join("");
+    if (tabs.dataset.sig === html) return;
+    tabs.dataset.sig = html;
+    tabs.innerHTML = html;
     tabs.querySelectorAll("[data-camp-tab]").forEach((b) => b.addEventListener("click", () => {
       _campTab = b.dataset.campTab;
+      paintCampaignTabs();
       paintCampaignsList();
     }));
   }
@@ -11117,7 +11339,10 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       wrap.innerHTML = '<div class="camp-sec-empty">' + esc(msg) + '</div>';
       return;
     }
-    wrap.innerHTML = '<div class="camp-grid">' + list.map(campaignCardHtml).join("") + '</div>';
+    const html = '<div class="camp-grid">' + list.map(campaignCardHtml).join("") + '</div>';
+    if (wrap.dataset.sig === html) return;
+    wrap.dataset.sig = html;
+    wrap.innerHTML = html;
   }
   const CAMP_PUBLIC_CACHE = "belief_camp_public_v1";
   function campPublicFilter(list) {
@@ -11193,7 +11418,10 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const soonList = _homeCampsAll.filter((c) => String(c.status || "").toLowerCase() === "soon" && !campEnded(c));
     const list = liveList.concat(soonList).slice(0, 3);
     if (!list.length) { wrap.innerHTML = '<span class="token-empty">No live campaigns right now — <a href="#manager" style="text-decoration:underline">start one</a>.</span>'; return; }
-    wrap.innerHTML = '<div class="camp-grid">' + list.map(campaignCardHtml).join("") + '</div>';
+    const html = '<div class="camp-grid">' + list.map(campaignCardHtml).join("") + '</div>';
+    if (wrap.dataset.sig === html) return;
+    wrap.dataset.sig = html;
+    wrap.innerHTML = html;
   }
   async function loadHomeCampaigns() {
     const wrap = document.getElementById("homeCampaigns");
@@ -11462,7 +11690,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
     if (UV.claimsBusy) return;
     UV.claimsBusy = true;
-    body.innerHTML = '<span class="token-empty">Checking your claims for ' + uvEsc(uvShort(wallet)) + '…</span>';
+    if (!body.querySelector(".act-list,.wallet-gate,.notice")) body.innerHTML = '<span class="token-empty">Checking your claims for ' + uvEsc(uvShort(wallet)) + '…</span>';
     try {
       const claims = await uvAllClaims(wallet);
       UV.lastClaims = claims;
@@ -11558,7 +11786,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
     if (UV.activityBusy) return;
     UV.activityBusy = true;
-    body.innerHTML = '<span class="token-empty">Loading activity for ' + uvEsc(uvShort(wallet)) + '…</span>';
+    if (!body.querySelector(".act-list,.wallet-gate,.notice")) body.innerHTML = '<span class="token-empty">Loading activity for ' + uvEsc(uvShort(wallet)) + '…</span>';
     try {
       const [claims, flipsRes, swapsRes, stakeItems] = await Promise.all([
         uvAllClaims(wallet).catch(() => []),
@@ -11677,6 +11905,347 @@ window.addEventListener("pageshow", () => taskCountdownRun());
   }
   // Refresh when returning to the tab (wallet may have changed elsewhere).
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshVisible(); });
+})();
+
+/* ==========================================================
+   Claim-spot popup flow (instant wallet check → tasks → claim)
+   ========================================================== */
+function beliefSpotTasks(project) {
+  const list = [];
+  const h = String((CONFIG && CONFIG.handle) || "ThebeliefNFT").replace(/^@+/, "");
+  list.push({ id: "follow-belief", label: "Follow @" + h + " on X", url: "https://x.com/" + h, type: "follow" });
+  if (project) {
+    if (project.xUrl) list.push({ id: "follow-project-" + project.id, label: "Follow " + project.name + " on X", url: project.xUrl, type: "follow" });
+    if (project.rtUrl) {
+      list.push({ id: "rt-project-" + project.id, label: "Like & repost " + project.name + "’s pinned post on X", url: project.rtUrl, type: "repost" });
+      list.push({ id: "comment-project-" + project.id, label: "Comment under " + project.name + "’s post on X", url: project.rtUrl, type: "comment" });
+    }
+    (project.tasks || []).forEach((t) => list.push(t));
+  }
+  const st = (typeof currentSettings !== "undefined" && currentSettings) ? currentSettings : {};
+  ((st && st.tasks) || []).filter((t) => !/follow .*belief/i.test(t.label || "")).forEach((t) => list.push(t));
+  return list;
+}
+
+async function beliefEvaluateClaim(project, wallet) {
+  if (!project) return { eligible: false, reasonHtml: "No live project is open right now." };
+  const isSol = !EVM.test(wallet) && isSolanaAddr(wallet);
+  if (isSol) { /* ok */ }
+  else if (!EVM.test(wallet)) return { eligible: false, invalid: true, reasonHtml: "Enter a valid EVM (0x…) or Solana wallet address." };
+  if (projectEnded(project)) return { eligible: false, reasonHtml: "Claiming for <b>" + esc(project.name) + "</b> has ended." };
+  const localDup = localClaims().find((c) => c && String(c.wallet || "").toLowerCase() === wallet.toLowerCase() && (c.project || "belief") === project.id && c.status !== "removed");
+  if (localDup) {
+    const st = String(localDup.status || "pending").toLowerCase();
+    return { eligible: false, reasonHtml: "This wallet already has a <b>" + esc(String(localDup.tier || "").toUpperCase()) + "</b> claim for <b>" + esc(project.name) + "</b> (" + esc(st) + ")." };
+  }
+  const th = projectThresholds(project);
+  const pmode = projectSpotMode(project);
+  let balance = 0, ownedIds = [], tokensReliable = true, ptsInfo = { points: 0, staked: 0 }, usedTokens = new Set(), flipPtsNet = 0;
+  if (isSol) {
+    ownedIds = await fetchSolanaNfts(wallet, String(project.solMint || "").trim());
+    balance = ownedIds.length;
+  } else {
+    const [balRes, ownRes, usedRes, ptsRes] = await Promise.all([
+      fetchBalance(wallet),
+      fetchOwnedTokenIds(wallet).then((v) => ({ ok: true, v })).catch(() => ({ ok: false, v: null })),
+      fetchUsedTokenIds(project.id).catch(() => new Set()),
+      computeStakingPoints(wallet).catch(() => ({ points: 0, staked: 0 }))
+    ]);
+    balance = balRes;
+    if (ownRes.ok) ownedIds = ownRes.v; else { ownedIds = null; tokensReliable = false; }
+    usedTokens = usedRes || new Set();
+    ptsInfo = ptsRes || { points: 0, staked: 0 };
+    try { flipPtsNet = (await computeFlipPointsNet(wallet)).net || 0; } catch (e) { flipPtsNet = 0; }
+  }
+  const eligibleIds = tokensReliable ? ownedIds.filter((id) => !usedTokens.has(String(id))) : [];
+  const heldCount = tokensReliable ? ownedIds.length : balance;
+  const blockedByUse = tokensReliable ? (ownedIds.length - eligibleIds.length) : 0;
+  const count = tokensReliable ? eligibleIds.length : Math.max(0, balance - usedTokens.size);
+  const points = Math.max(0, Math.floor((ptsInfo.points || 0) + flipPtsNet));
+  let stats = { byProject: {} };
+  try { stats = await getStats(true); } catch (e) {}
+  const pc = (stats.byProject && stats.byProject[project.id]) || {};
+  const gtdCap = Number(project.gtdCap) || 0, fcfsCap = Number(project.fcfsCap) || 0, spotCap = Number(project.spotCap) || 0;
+  const gtdOpen = gtdCap === 0 || (pc.gtd || 0) < gtdCap;
+  const fcfsOpen = fcfsCap === 0 || (pc.fcfs || 0) < fcfsCap;
+  const spotOpen = spotCap === 0 || (pc.spot || 0) < spotCap;
+  const gtdQual = count >= th.gtd || (Number(project.gtdPoints) > 0 && points >= Number(project.gtdPoints));
+  const fcfsQual = count >= th.fcfs || (Number(project.fcfsPoints) > 0 && points >= Number(project.fcfsPoints));
+  const spotQual = count >= th.spot || (Number(project.spotPoints) > 0 && points >= Number(project.spotPoints));
+  let tier = null;
+  if (pmode === "spot") { if (spotQual && spotOpen) tier = "spot"; }
+  else if (pmode === "gtd") { if (gtdQual && gtdOpen) tier = "gtd"; }
+  else if (pmode === "fcfs") { if (fcfsQual && fcfsOpen) tier = "fcfs"; }
+  else {
+    if (gtdQual && gtdOpen) tier = "gtd";
+    else if (fcfsQual && fcfsOpen) tier = "fcfs";
+  }
+  const spots = { gtdCap: gtdCap, gtdUsed: pc.gtd || 0, fcfsCap: fcfsCap, fcfsUsed: pc.fcfs || 0, spotCap: spotCap, spotUsed: pc.spot || 0 };
+  if (tier) return { eligible: true, tier: tier, count: count, heldCount: heldCount, blockedByUse: blockedByUse, points: points, wallet: wallet, chain: isSol ? "solana" : "evm", spots: spots, eligibleIds: eligibleIds };
+  if ((spotQual && pmode === "spot") || ((gtdQual || fcfsQual) && pmode !== "spot")) {
+    return { eligible: false, badge: "Spots are full", reasonHtml: "All available spots for <b>" + esc(project.name) + "</b> are currently claimed. If a claim is rejected or removed, a spot may open up again.", spots: spots };
+  }
+  let msg = "";
+  if (blockedByUse > 0) {
+    msg += "This wallet holds <b>" + heldCount + "</b> BELIEF NFT" + (heldCount === 1 ? "" : "s") + ", but <b>" + blockedByUse + "</b> " + (blockedByUse === 1 ? "is" : "are") + " already used on this project. <b>" + count + "</b> eligible remain. ";
+  } else {
+    msg += "This wallet holds <b>" + count + "</b> eligible BELIEF NFT" + (count === 1 ? "" : "s") + " and <b>" + points + "</b> point" + (points === 1 ? "" : "s") + ". ";
+  }
+  if (pmode === "spot") {
+    msg += "A Spot for <b>" + esc(project.name) + "</b> needs at least <b>" + th.spot + "</b> eligible BELIEF" + (th.spot - count > 0 ? " — <b>" + (th.spot - count) + "</b> more." : ".");
+    if (Number(project.spotPoints) > 0) msg += " Or <b>" + project.spotPoints + "</b> points qualifies.";
+  } else if (pmode === "gtd") {
+    msg += "A GTD spot for <b>" + esc(project.name) + "</b> needs at least <b>" + th.gtd + "</b> eligible BELIEF" + (th.gtd - count > 0 ? " — <b>" + (th.gtd - count) + "</b> more." : ".");
+  } else if (pmode === "fcfs") {
+    msg += "An FCFS spot for <b>" + esc(project.name) + "</b> needs at least <b>" + th.fcfs + "</b> eligible BELIEF" + (th.fcfs - count > 0 ? " — <b>" + (th.fcfs - count) + "</b> more." : ".");
+  } else {
+    msg += "An FCFS spot needs at least <b>" + th.fcfs + "</b> eligible BELIEF" + (th.fcfs - count > 0 ? " — <b>" + (th.fcfs - count) + "</b> more" : "") + " — or <b>" + th.gtd + "+</b> for a guaranteed (GTD) spot.";
+    if (Number(project.fcfsPoints) > 0) msg += " Staking/flip points: <b>" + project.fcfsPoints + "</b> qualifies for FCFS" + (Number(project.gtdPoints) > 0 ? " and <b>" + project.gtdPoints + "</b> for GTD" : "") + ".";
+  }
+  return { eligible: false, badge: "Not eligible", reasonHtml: msg, spots: spots };
+}
+
+(function claimSpotModalInit() {
+  const M = document.getElementById("claimSpotModal");
+  if (!M) return;
+  const cs = { project: null, mode: "claim", wallet: "", result: null, tasks: [], taskState: {}, busy: false };
+  const $id = (x) => document.getElementById(x);
+  function currentProjects() {
+    let list = [];
+    try { list = normalizeProjects((currentSettings && currentSettings.projects) || CONFIG.projects || []); } catch (e) { list = normalizeProjects(CONFIG.projects || []); }
+    return list;
+  }
+  function showStep(which) {
+    $id("csWalletStep").hidden = which !== "wallet";
+    $id("csResultStep").hidden = which === "wallet";
+    $id("csResultBox").hidden = !(which === "result" || which === "tasks");
+    $id("csBlockedBox").hidden = which !== "blocked";
+    $id("csTaskStep").hidden = which !== "tasks";
+    $id("csSpotsStep").hidden = which !== "spots";
+  }
+  function setMsg(t) { const n = $id("csMsg"); if (n) { n.textContent = t || ""; n.className = "msg err" + (t ? " show" : ""); } }
+  function resetForWallet() {
+    cs.result = null; cs.tasks = []; cs.taskState = {};
+    showStep("wallet");
+    setMsg("");
+    const inp = $id("csWalletInput");
+    if (inp) { inp.classList.remove("bad"); try { inp.focus(); } catch (e) {} }
+  }
+  function open(opts) {
+    opts = opts || {};
+    const list = currentProjects();
+    let project = list.find((p) => p.id === opts.projectId) || list.find((p) => projectStatus(p) === "live") || list[0] || null;
+    cs.project = project;
+    cs.mode = opts.mode === "spots" ? "spots" : "claim";
+    cs.wallet = opts.wallet || "";
+    const eyebrow = $id("csEyebrow"), title = $id("csTitle"), sub = $id("csSub");
+    if (cs.mode === "spots") {
+      if (eyebrow) eyebrow.textContent = "My spots";
+      if (title) title.textContent = "See my spots";
+      if (sub) sub.textContent = "Paste your wallet address to check your claims and see available spots across live projects.";
+    } else {
+      if (eyebrow) eyebrow.textContent = "Wallet verification";
+      if (title) title.textContent = project ? ("Claim your spot · " + project.name) : "Verify your wallet";
+      if (sub) sub.textContent = "Paste the wallet that holds your BELIEF NFTs. We check your holdings on-chain — nothing is signed and no gas is spent.";
+    }
+    const buy = $id("csBuyBtn");
+    if (buy) buy.href = CONFIG.openseaUrl || "https://opensea.io/collection/belief-faith-identity";
+    const inp = $id("csWalletInput");
+    if (inp) {
+      const acct = (window.BeliefWallet && window.BeliefWallet.getAccount && window.BeliefWallet.getAccount()) || "";
+      inp.value = cs.wallet || acct || "";
+      inp.placeholder = "0x… or Solana address";
+    }
+    resetForWallet();
+    M.hidden = false;
+    // Force a style flush so the transition starts smoothly without a flash.
+    void M.offsetWidth;
+    M.classList.add("on");
+    setTimeout(function () { const i = $id("csWalletInput"); if (i && !i.value) { try { i.focus(); } catch (e) {} } }, 20);
+  }
+  function close() {
+    M.classList.remove("on");
+    M.hidden = true;
+  }
+  function taskRowsHtml() {
+    return cs.tasks.map((t, i) => {
+      const linkText = t.type === "follow" ? "Follow on X" : t.type === "like" ? "Like on X" : t.type === "repost" ? "Repost on X" : t.type === "comment" ? "Comment on X" : t.type === "telegram" ? "Join Telegram" : "Open link";
+      const link = t.url ? '<a class="chip" href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(linkText) + ' ↗</a>' : "";
+      return '<div class="task' + (cs.taskState[i] ? " done" : "") + '" data-cstask="' + i + '">' +
+        '<div class="num">' + (i + 1) + '</div>' +
+        '<div style="min-width:0;flex:1"><h4>' + esc(t.label || "Task") + '</h4>' +
+        '<div class="row">' + link + '<label><input type="checkbox" data-cscheck="' + i + '"' + (cs.taskState[i] ? " checked" : "") + '> Done</label></div></div>' +
+      '</div>';
+    }).join("");
+  }
+  function paintTasks() {
+    const list = $id("csTaskList");
+    if (!list) return;
+    list.innerHTML = taskRowsHtml();
+    const done = Object.keys(cs.taskState).filter((k) => cs.taskState[k]).length;
+    const prog = $id("csTaskProgress");
+    if (prog) prog.textContent = done + " of " + cs.tasks.length + " tasks done";
+    const cont = $id("csContinueBtn");
+    if (cont) cont.disabled = done < cs.tasks.length;
+    list.querySelectorAll("[data-cscheck]").forEach((c) => {
+      c.addEventListener("change", () => {
+        const i = Number(c.dataset.cscheck);
+        if (c.checked) cs.taskState[i] = true; else delete cs.taskState[i];
+        const row = c.closest(".task"); if (row) row.classList.toggle("done", c.checked);
+        paintTasks();
+      });
+    });
+  }
+  function spotsHtml() {
+    const rows = [];
+    const list = currentProjects().filter((p) => projectStatus(p) === "live");
+    const proj = cs.project || list[0];
+    const st = cs.result && cs.result.spots;
+    if (proj && st) {
+      const pm = projectSpotMode(proj);
+      const one = (label, cap, used) => {
+        if (cap > 0) {
+          const left = Math.max(0, cap - (used || 0));
+          rows.push('<div class="req-row"><div><b>' + label + '</b></div><div class="rv' + (left > 0 ? ' free' : '') + '">' + (left > 0 ? left + ' remaining' : 'Full') + ' · ' + (used || 0) + ' / ' + cap + '</div></div>');
+        } else {
+          rows.push('<div class="req-row"><div><b>' + label + '</b></div><div class="rv free">Open · ' + (used || 0) + ' claimed</div></div>');
+        }
+      };
+      if (pm === "spot") one("Spots · " + esc(proj.name), st.spotCap, st.spotUsed);
+      else {
+        if (pm !== "fcfs") one("GTD spots · " + esc(proj.name), st.gtdCap, st.gtdUsed);
+        if (pm !== "gtd") one("FCFS spots · " + esc(proj.name), st.fcfsCap, st.fcfsUsed);
+      }
+    }
+    return rows.length ? rows.join("") : '<p class="copy-hint">No live project spots right now.</p>';
+  }
+  async function loadSpotsClaims(wallet) {
+    const list = currentProjects();
+    const wl = wallet.toLowerCase();
+    const locals = localClaims();
+    const rows = [];
+    const projectRows = await Promise.all(list.map(async (p) => {
+      const local = locals.find((c) => c && String(c.wallet || "").toLowerCase() === wl && (c.project || "belief") === p.id && c.status !== "removed");
+      let found = local ? { tier: local.tier, status: local.status || "pending" } : null;
+      if (!found && CONFIG.endpoint) {
+        try {
+          const chk = await jsonp({ action: "checkClaim", wallet: wallet, project: p.id });
+          if (chk && chk.ok && chk.registered) found = { tier: chk.tier || (chk.claim && chk.claim.tier) || "", status: chk.status || (chk.claim && chk.claim.status) || "pending" };
+        } catch (e) {}
+      }
+      if (found) rows.push({ name: p.name, tier: String(found.tier || "").toUpperCase(), status: String(found.status || "pending") });
+      return null;
+    }));
+    void projectRows;
+    if (CONFIG.endpoint) {
+      try {
+        const cw = await jsonp({ action: "checkWalletClaims", wallet: wallet });
+        if (cw && cw.ok && Array.isArray(cw.campaignClaims)) {
+          cw.campaignClaims.forEach((cc) => rows.push({ name: "Campaign · " + (cc.campaignName || cc.slug || "Campaign"), tier: String(cc.tier || "").toUpperCase(), status: String(cc.status || "pending") }));
+        }
+      } catch (e) {}
+    }
+    const box = $id("csClaimsList");
+    if (!box) return;
+    if (!rows.length) { box.innerHTML = '<p class="copy-hint" style="margin-top:12px">No claims found for this wallet yet.</p>'; return; }
+    box.innerHTML = '<div style="margin-top:14px"><b style="font-size:13px">Your claims</b>' + rows.map((r) =>
+      '<div class="mc-row" style="margin-top:8px"><div class="mc-name">' + esc(r.name) + '<small>' + esc(r.tier || "SPOT") + ' · ' + esc(r.status) + '</small></div></div>'
+    ).join("") + '</div>';
+  }
+  async function verify() {
+    if (cs.busy) return;
+    const inp = $id("csWalletInput");
+    const wallet = (inp ? inp.value : "").trim();
+    if (!EVM.test(wallet) && !isSolanaAddr(wallet)) {
+      if (inp) { inp.classList.add("bad"); try { inp.focus(); } catch (e) {} }
+      setMsg("Enter a valid EVM (0x…) or Solana wallet address.");
+      return;
+    }
+    if (inp) inp.classList.remove("bad");
+    setMsg("");
+    cs.wallet = wallet;
+    cs.busy = true;
+    const btn = $id("csVerifyBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "Checking…"; }
+    try {
+      if (cs.mode === "spots") {
+        let stats = { byProject: {} };
+        try { stats = await getStats(true); } catch (e) {}
+        const proj = cs.project || currentProjects().find((p) => projectStatus(p) === "live");
+        const pc = (stats.byProject && proj && stats.byProject[proj.id]) || {};
+        cs.result = { spots: { gtdCap: proj ? Number(proj.gtdCap) || 0 : 0, gtdUsed: pc.gtd || 0, fcfsCap: proj ? Number(proj.fcfsCap) || 0 : 0, fcfsUsed: pc.fcfs || 0, spotCap: proj ? Number(proj.spotCap) || 0 : 0, spotUsed: pc.spot || 0 } };
+        const list = $id("csSpotsList");
+        if (list) list.innerHTML = spotsHtml();
+        showStep("spots");
+        await loadSpotsClaims(wallet);
+        return;
+      }
+      const res = await beliefEvaluateClaim(cs.project, wallet);
+      cs.result = res;
+      if (res.invalid) {
+        if (inp) inp.classList.add("bad");
+        setMsg(res.reasonHtml ? String(res.reasonHtml).replace(/<[^>]+>/g, "") : "Enter a valid wallet address.");
+        return;
+      }
+      const countEl = $id("csCount"), countLabel = $id("csCountLabel"), badge = $id("csTierBadge"), addr = $id("csAddr"), copy = $id("csResultCopy");
+      if (res.eligible) {
+        if (countEl) countEl.textContent = String(res.count);
+        if (countLabel) countLabel.textContent = "eligible BELIEF";
+        if (badge) { badge.textContent = res.tier === "gtd" ? "GTD · guaranteed" : res.tier === "fcfs" ? "FCFS · first come" : "Spot"; badge.className = "tier-badge " + res.tier; }
+        if (addr) addr.textContent = (res.chain === "solana" ? "Solana · " : "EVM · ") + wallet;
+        if (copy) copy.innerHTML = "Verified on-chain. You qualify for a <b>" + (res.tier === "gtd" ? "guaranteed (GTD)" : res.tier === "fcfs" ? "first-come (FCFS)" : "Spot") + "</b> spot for <b>" + esc(cs.project.name) + "</b>." + (res.points > 0 ? " Points: <b>" + res.points + "</b>." : "");
+        cs.tasks = beliefSpotTasks(cs.project);
+        cs.taskState = {};
+        paintTasks();
+        showStep("tasks");
+        if (!cs.tasks.length) { const cont = $id("csContinueBtn"); if (cont) cont.disabled = false; }
+      } else {
+        const bb = $id("csBlockedBadge"), bc = $id("csBlockedCopy"), buy = $id("csBuyBtn");
+        if (bb) bb.textContent = res.badge || "Not eligible";
+        if (bc) bc.innerHTML = res.reasonHtml || "This wallet is not eligible for this project yet.";
+        if (buy) buy.hidden = !(CONFIG.openseaUrl || "");
+        showStep("blocked");
+      }
+    } catch (err) {
+      setMsg("Couldn’t check holdings right now — " + ((err && err.message) || "RPC busy") + ". Please try again.");
+    } finally {
+      cs.busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Check eligibility"; }
+    }
+  }
+  const verifyBtn = $id("csVerifyBtn");
+  if (verifyBtn) verifyBtn.addEventListener("click", verify);
+  const inp = $id("csWalletInput");
+  if (inp) inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); verify(); } });
+  const tryAgain = $id("csTryAgainBtn");
+  if (tryAgain) tryAgain.addEventListener("click", () => { const i = $id("csWalletInput"); if (i) i.value = ""; resetForWallet(); });
+  const cont = $id("csContinueBtn");
+  if (cont) cont.addEventListener("click", () => {
+    const pid = cs.project && cs.project.id;
+    const wallet = cs.wallet;
+    close();
+    if (window.__claimOpenWith) window.__claimOpenWith(pid, wallet);
+    else { window.__claimPreselect = pid; window.__claimWalletPreselect = wallet; navigateTo("claim"); }
+  });
+  const spotsOpen = $id("csSpotsOpenBtn");
+  if (spotsOpen) spotsOpen.addEventListener("click", () => { close(); navigateTo("myclaims"); });
+  const closeBtn = $id("csClose");
+  if (closeBtn) closeBtn.addEventListener("click", close);
+  M.addEventListener("click", (e) => { if (e.target === M) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && M.classList.contains("on")) close(); });
+  window.__openClaimSpotModal = open;
+
+  // Entry points: any Claim spot / My spots link opens the popup immediately.
+  document.addEventListener("click", function (e) {
+    const t = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!t || t.closest("#claimSpotModal") || t.target === "_blank") return;
+    const href = t.getAttribute("href") || "";
+    if (href === "#claim" || href === "/claim" || href === "#/claim") {
+      if (!M.classList.contains("on")) open({ mode: "claim" });
+    } else if (href === "#myclaims" || href === "/myclaims" || t.getAttribute("data-route") === "myclaims") {
+      if (!M.classList.contains("on")) open({ mode: "spots" });
+    }
+  }, false);
 })();
 
 /* ==========================================================
@@ -11849,8 +12418,13 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
   }
   window.addEventListener("focus", render);
   window.addEventListener("storage", render);
-  setInterval(function () { if (!document.hidden) render(); }, 15000);
-  setInterval(function () { if (!document.hidden) loadAnnouncementsForTicker(); }, 60000);
+  window.__tickerRefresh = render;
+  setInterval(function () {
+    if (document.hidden) return;
+    if (typeof loadSettings === "function") Promise.resolve().then(function () { return loadSettings(true); }).then(render).catch(function () {});
+    render();
+  }, 12000);
+  setInterval(function () { if (!document.hidden) loadAnnouncementsForTicker(); }, 12000);
 })();
 
 
@@ -12209,6 +12783,7 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
       if (el && el.scrollIntoView) setTimeout(function () { el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60);
     }
   }
+  var _annSig = "";
   async function loadAnnouncements() {
     var box = document.getElementById("annList");
     if (box && !annList.length) box.innerHTML = '<div class="token-empty">Loading announcements…</div>';
@@ -12216,10 +12791,17 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
     try {
       var r = await jsonp({ action: "listAnnouncements", visitorId: visitorId() });
       if (!r || !r.ok) throw new Error((r && r.error) || "Couldn’t load announcements.");
-      annList = r.announcements || [];
+      var next = r.announcements || [];
+      var sig = JSON.stringify(next);
+      if (sig === _annSig) return;
+      // Don't wipe a reply/comment the visitor is currently typing.
+      var active = document.activeElement;
+      if (annList.length && active && box && box.contains(active) && /INPUT|TEXTAREA/.test(active.tagName || "")) return;
+      _annSig = sig;
+      annList = next;
       renderAnnouncements(hashAnnId());
     } catch (e) {
-      if (box) box.innerHTML = '<div class="token-empty">Couldn’t load announcements. Pull to refresh or try again.</div>';
+      if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements. Pull to refresh or try again.</div>';
       annMsg((e && e.message) || "Couldn’t load announcements.");
     }
   }
@@ -12352,15 +12934,26 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
   function loadHomeNews() {
     var box = document.getElementById("homeAnnList");
     if (!box) return;
-    if (annList.length) { renderHomeNews(); return; }
+    if (annList.length) { renderHomeNews(); }
     jsonp({ action: "listAnnouncements", visitorId: visitorId() }).then(function (r) {
-      if (r && r.ok) { annList = r.announcements || []; renderHomeNews(); }
-      else if (box) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>';
-    }).catch(function () { if (box) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>'; });
+      if (r && r.ok) {
+        var next = r.announcements || [];
+        var sig = JSON.stringify(next);
+        if (sig !== _annSig) {
+          var active = document.activeElement;
+          if (annList.length && active && box.contains(active) && /INPUT|TEXTAREA/.test(active.tagName || "")) return;
+          _annSig = sig;
+          annList = next;
+          if (typeof renderAnnouncements === "function" && document.getElementById("annList") && currentRoute === "announcements") renderAnnouncements(hashAnnId());
+        }
+        renderHomeNews();
+      } else if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>';
+    }).catch(function () { if (box && !annList.length) box.innerHTML = '<div class="token-empty">Couldn’t load announcements.</div>'; });
   }
   window.__homeNewsLoad = loadHomeNews;
   window.__announcementsOnShow = loadAnnouncements;
   window.__annRefresh = loadAnnouncements;
+  window.__announcementsRefresh = loadAnnouncements;
   // Boot already painted the route before this block ran, so load now if needed.
   if (typeof currentRoute !== "undefined" && currentRoute === "announcements") loadAnnouncements();
   if (typeof currentRoute !== "undefined" && currentRoute === "home") loadHomeNews();
@@ -12925,35 +13518,38 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
 
 /* marker-test */
 
-/* Speed layer: cache cheap read-only backend responses briefly.
-   Every write action clears these caches so fresh data shows right away. */
+/* Speed layer: dedupe concurrent identical reads for a very short window,
+   never keep stale responses in localStorage. Writes clear the tiny memory cache. */
 (function () {
   try {
     var orig = window.jsonp;
     if (typeof orig !== "function") return;
-    var TTL = { listPublicCampaigns: 12000, listAnnouncements: 10000, getSettings: 30000 };
-    function clearRead() {
-      try {
-        Object.keys(localStorage).forEach(function (k) { if (k.indexOf("belief_jc_") === 0) localStorage.removeItem(k); });
-      } catch (e) {}
+    var mem = new Map();
+    var inflight = new Map();
+    function keyOf(params) {
+      var p = params || {};
+      var keys = Object.keys(p).sort();
+      return keys.map(function (k) { return k + "=" + String(p[k]); }).join("&");
     }
+    function clearRead() { mem.clear(); }
     window.beliefClearReadCache = clearRead;
     window.jsonp = function (params, timeoutMs) {
       var a = params && params.action;
-      var ttl = TTL[a] || 0;
-      if (!ttl) {
-        // Write / action call: run it, then drop cached reads.
+      var READ = { listPublicCampaigns: 1, listAnnouncements: 1, getSettings: 1, getCampaign: 1, stats: 1 };
+      if (!READ[a]) {
         return orig(params, timeoutMs).then(function (r) { clearRead(); return r; }, function (err) { clearRead(); throw err; });
       }
-      var k = "belief_jc_" + a;
-      try {
-        var c = JSON.parse(localStorage.getItem(k) || "null");
-        if (c && c.v && (Date.now() - c.t) < ttl) return Promise.resolve(c.v);
-      } catch (e) {}
-      return orig(params, timeoutMs).then(function (r) {
-        try { if (r && r.ok !== false) localStorage.setItem(k, JSON.stringify({ t: Date.now(), v: r })); } catch (e2) {}
+      var k = keyOf(params);
+      var hit = mem.get(k);
+      if (hit && (Date.now() - hit.t) < 800) return Promise.resolve(hit.v);
+      if (inflight.has(k)) return inflight.get(k);
+      var p = orig(params, timeoutMs).then(function (r) {
+        if (r && r.ok !== false) mem.set(k, { t: Date.now(), v: r });
         return r;
       });
+      inflight.set(k, p);
+      p.then(function () { inflight.delete(k); }, function () { inflight.delete(k); });
+      return p;
     };
   } catch (e) {}
 })();
@@ -13159,4 +13755,47 @@ if (currentRoute === "home" && location.hash && ROUTES.indexOf(location.hash.rep
   var mo = new MutationObserver(function () { if (tmr) return; tmr = setTimeout(function () { tmr = null; enhance(); }, 180); });
   try { mo.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
   document.addEventListener("click", function () { if (tmr) return; tmr = setTimeout(function () { tmr = null; enhance(); }, 200); }, true);
+})();
+
+/* ==========================================================
+   Real-time sync — polls backend data while the page is open so
+   manager/dashboard changes appear without a manual refresh.
+   ========================================================== */
+(function beliefRealtimeSync() {
+  var busy = false, ticks = 0;
+  async function tick() {
+    if (document.hidden || busy) return;
+    busy = true;
+    ticks++;
+    try {
+      if (typeof loadSettings === "function") {
+        try { await loadSettings(true); } catch (e) {}
+      }
+      if (typeof window.__tickerRefresh === "function") { try { window.__tickerRefresh(); } catch (e) {} }
+      if (currentRoute === "home") {
+        if (typeof window.__homeLiveRefresh === "function") { try { await window.__homeLiveRefresh(); } catch (e) {} }
+        if (typeof window.__homeCampaignsRefresh === "function") { try { await window.__homeCampaignsRefresh(); } catch (e) {} }
+        if (typeof window.__homeNewsLoad === "function") { try { window.__homeNewsLoad(); } catch (e) {} }
+      } else if (currentRoute === "claim") {
+        if (typeof window.__claimSoftRefresh === "function") { try { await window.__claimSoftRefresh(); } catch (e) {} }
+      } else if (currentRoute === "campaigns") {
+        if (typeof window.__campaignsOnShow === "function") { try { await window.__campaignsOnShow(); } catch (e) {} }
+      } else if (currentRoute === "campaign") {
+        if (typeof window.__campaignSoftRefresh === "function") { try { await window.__campaignSoftRefresh(); } catch (e) {} }
+      } else if (currentRoute === "announcements") {
+        if (typeof window.__announcementsRefresh === "function") { try { await window.__announcementsRefresh(); } catch (e) {} }
+      } else if (currentRoute === "myclaims") {
+        if (ticks % 3 === 0 && typeof window.__myclaimsOnShow === "function") { try { window.__myclaimsOnShow(); } catch (e) {} }
+      } else if (currentRoute === "activity") {
+        if (ticks % 3 === 0 && typeof window.__activityOnShow === "function") { try { window.__activityOnShow(); } catch (e) {} }
+      }
+    } finally {
+      busy = false;
+    }
+  }
+  setInterval(tick, 8000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
+  window.addEventListener("focus", function () { tick(); });
+  window.addEventListener("online", function () { tick(); });
+  window.__beliefRealtimeSync = tick;
 })();
