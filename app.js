@@ -8461,21 +8461,52 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const paidBtn = e.target.closest("[data-swap-paid]");
     if (paidBtn) adMarkSwap(paidBtn.dataset.swapPaid, "paid");
   });
-  $("#adExportCsvBtn").addEventListener("click", () => {
+  /* Admin claim export — ONLY wallet address + X username (no other fields). */
+  function adExportRows() {
     const rows = filteredClaims();
-    const cols = ["timestamp", "projectName", "xHandle", "wallet", "nftCount", "tier", "status", "tasks", "source", "userAgent"];
-    const csvCell = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-    const csv = [cols.join(",")].concat(rows.map((r) => cols.map((k) => csvCell(r[k])).join(","))).join("\r\n");
-    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    return rows.map((r) => ({
+      wallet: String(r.wallet || "").trim(),
+      xHandle: String(r.xHandle || r.handle || "").trim()
+    }));
+  }
+  function adDownloadBlob(blob, filename) {
     const a = document.createElement("a");
-    const d = new Date();
-    const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
     a.href = URL.createObjectURL(blob);
-    a.download = "belief-claims-" + stamp + ".csv";
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  });
+  }
+  function adExportStamp() {
+    const d = new Date();
+    return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+  }
+  function adExportCsv() {
+    const rows = adExportRows();
+    const esc = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+    const csv = ['"Wallet Address","X Username"'].concat(rows.map((r) => esc(r.wallet) + "," + esc(r.xHandle))).join("\r\n");
+    adDownloadBlob(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), "belief-claims-" + adExportStamp() + ".csv");
+  }
+  function adExportXls() {
+    const rows = adExportRows();
+    const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    // Excel-compatible SpreadsheetML 2003 XML workbook (.xls) — opens natively in Excel,
+    // LibreOffice and Google Sheets with no external library.
+    const xml = '<?xml version="1.0"?>' +
+      '<?mso-application progid="Excel.Sheet"?>' +
+      '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+      '<Styles><Style ss:ID="hdr"><Font ss:Bold="1"/></Style></Styles>' +
+      '<Worksheet ss:Name="Claims"><Table>' +
+      '<Column ss:Width="240"/><Column ss:Width="140"/>' +
+      '<Row><Cell ss:StyleID="hdr"><Data ss:Type="String">Wallet Address</Data></Cell><Cell ss:StyleID="hdr"><Data ss:Type="String">X Username</Data></Cell></Row>' +
+      rows.map((r) => '<Row><Cell><Data ss:Type="String">' + esc(r.wallet) + '</Data></Cell><Cell><Data ss:Type="String">' + esc(r.xHandle) + '</Data></Cell></Row>').join("") +
+      '</Table></Worksheet></Workbook>';
+    adDownloadBlob(new Blob(["\ufeff" + xml], { type: "application/vnd.ms-excel;charset=utf-8" }), "belief-claims-" + adExportStamp() + ".xls");
+  }
+  const adCsvBtn = $("#adExportCsvBtn");
+  if (adCsvBtn) adCsvBtn.addEventListener("click", adExportCsv);
+  const adXlsBtn = $("#adExportXlsBtn");
+  if (adXlsBtn) adXlsBtn.addEventListener("click", adExportXls);
 
   $$(".tab").forEach((tab) => {
     tab.addEventListener("click", () => {
