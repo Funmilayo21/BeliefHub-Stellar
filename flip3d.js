@@ -23,6 +23,7 @@
     poll: 0,
     landTimer: 0,
     popTimer: 0,
+    hardTimer: 0,
     runToken: 0,
     result: null,
     lastResult: null,
@@ -675,6 +676,7 @@ body.f3d-open #beliefPopup{display:none!important}
     if (S.poll) { clearInterval(S.poll); S.poll = 0; }
     if (S.landTimer) { clearTimeout(S.landTimer); S.landTimer = 0; }
     if (S.popTimer) { clearTimeout(S.popTimer); S.popTimer = 0; }
+    if (S.hardTimer) { clearTimeout(S.hardTimer); S.hardTimer = 0; }
     S.landing = false;
     S.resolving = false;
   }
@@ -731,6 +733,7 @@ body.f3d-open #beliefPopup{display:none!important}
       }
       S.angle = ((final % 360) + 360) % 360;
       renderRotor();
+      if (S.hardTimer) { clearTimeout(S.hardTimer); S.hardTimer = 0; }
       S.landing = false;
       S.resolving = false;
       S.landed = true;
@@ -752,11 +755,13 @@ body.f3d-open #beliefPopup{display:none!important}
     S.spinRaf = requestAnimationFrame(step);
   }
   function beginLanding(res, tok) {
-    if (S.resolving) return;
+    if (tok !== S.runToken) return;
+    if (S.resolving && S.landTimer) return;
     S.resolving = true;
     var result = classify(res);
     if (S.poll) { clearInterval(S.poll); S.poll = 0; }
     var wait = Math.max(0, (S.minSpinMs || DEFAULT_MIN_SPIN_MS) - (performance.now() - S.t0));
+    if (S.landTimer) { clearTimeout(S.landTimer); S.landTimer = 0; }
     S.landTimer = setTimeout(function () {
       S.landTimer = 0;
       if (tok !== S.runToken) return;
@@ -767,8 +772,11 @@ body.f3d-open #beliefPopup{display:none!important}
   function failRun(text) {
     if (S.poll) { clearInterval(S.poll); S.poll = 0; }
     if (S.landTimer) { clearTimeout(S.landTimer); S.landTimer = 0; }
+    if (S.hardTimer) { clearTimeout(S.hardTimer); S.hardTimer = 0; }
+    if (S.popTimer) { clearTimeout(S.popTimer); S.popTimer = 0; }
     S.resolving = false;
     S.result = null;
+    S.landing = false;
     msg(text || "Something went wrong — please try again.", "err");
     busy(false);
     var tok = S.runToken;
@@ -787,37 +795,35 @@ body.f3d-open #beliefPopup{display:none!important}
   }
   function poll(tok) {
     if (tok !== S.runToken) { if (S.poll) { clearInterval(S.poll); S.poll = 0; } return; }
-    if (!S.result) {
-      var r = S.mode === "points" ? readPoints() : readNft();
-      if (r) {
-        if (r.outcome === "error") { failRun(r.text); return; }
-        S.result = r;
-        beginLanding(r, tok);
-        return;
-      }
-      var errTxt = "";
-      if (S.mode === "points") {
-        var pm = snap("flPointsMsg");
-        if (pm && /couldn|can't|cannot|error|failed|not enough|only have|available to flip|need|invalid|connect|enter|reject|must|first|minimum|maximum/i.test(pm)) errTxt = pm;
-      } else {
-        var nm = snap("flNftMsg");
-        if (nm && nm !== S.prevNftMsg && !PROGRESS_RE.test(nm)) {
-          S.prevNftMsg = nm;
-          if (/pick|select|connect|wallet|approve|reject|denied|fail|error|not |can't|couldn|insufficient|no browser|disabled/i.test(nm)) errTxt = nm;
-        }
-      }
-      if (errTxt) { failRun(errTxt); return; }
-      if (!S.retried && S.mode === "points" && performance.now() - S.clickAt > 2200) {
-        var pmNow = snap("flPointsMsg");
-        if (!pmNow) {
-          S.retried = true;
-          try { var b2 = $("flPointsBtn"); if (b2) { if (b2.disabled) b2.disabled = false; b2.click(); } } catch (eR) {}
-        }
-      }
-      if (performance.now() - S.t0 > (S.mode === "points" ? 25000 : 120000)) {
-        failRun(S.mode === "points" ? "No response from the server — please try again." : "Still waiting for the transaction — check your wallet.");
-      }
+    if (S.result) return;
+    var r = S.mode === "points" ? readPoints() : readNft();
+    if (r) {
+      if (r.outcome === "error") { failRun(r.text); return; }
+      S.result = r;
+      beginLanding(r, tok);
       return;
+    }
+    var errTxt = "";
+    if (S.mode === "points") {
+      var pm = snap("flPointsMsg");
+      if (pm && /couldn|can't|cannot|error|failed|not enough|only have|available to flip|need|invalid|connect|enter|reject|must|first|minimum|maximum|hold on/i.test(pm)) errTxt = pm;
+    } else {
+      var nm = snap("flNftMsg");
+      if (nm && nm !== S.prevNftMsg && !PROGRESS_RE.test(nm)) {
+        S.prevNftMsg = nm;
+        if (/pick|select|connect|wallet|approve|reject|denied|fail|error|not |can't|couldn|insufficient|no browser|disabled|hold on/i.test(nm)) errTxt = nm;
+      }
+    }
+    if (errTxt) { failRun(errTxt); return; }
+    if (!S.retried && S.mode === "points" && performance.now() - S.clickAt > 2200) {
+      var pmNow = snap("flPointsMsg");
+      if (!pmNow) {
+        S.retried = true;
+        try { var b2 = $("flPointsBtn"); if (b2) { if (b2.disabled) b2.disabled = false; b2.click(); } } catch (eR) {}
+      }
+    }
+    if (performance.now() - S.t0 > (S.mode === "points" ? 25000 : 120000)) {
+      failRun(S.mode === "points" ? "No response from the server — please try again." : "Still waiting for the transaction — check your wallet.");
     }
   }
   async function start() {
@@ -852,6 +858,24 @@ body.f3d-open #beliefPopup{display:none!important}
     S.retried = false;
     S.clickAt = performance.now();
     S.t0 = S.clickAt;
+    // Hard safety watchdog: no spin can ever roll forever, even if the result
+    // handler is ignored, slow, or returns the exact same text as the last spin.
+    // Never cut off the result handler's own minimum spin window (2.6s in app.js).
+    var hardMs = Math.max((S.minSpinMs || DEFAULT_MIN_SPIN_MS) + 1500, 4000);
+    S.hardTimer = setTimeout(function () {
+      S.hardTimer = 0;
+      if (tok !== S.runToken) return;
+      if (S.result) {
+        if (S.landing || S.landed) return;
+        if (S.landTimer) { clearTimeout(S.landTimer); S.landTimer = 0; }
+        S.landing = true;
+        landOn(S.result, tok);
+        return;
+      }
+      failRun(S.mode === "points"
+        ? "The spin took too long — no result came back. Please try again."
+        : "Still waiting for the transaction — check your wallet or explorer, then try again.");
+    }, hardMs);
     spinLoop(tok);
     var _amtEl = $("flAmount"), _amtVal = _amtEl ? _amtEl.value : "";
     try {
@@ -863,8 +887,26 @@ body.f3d-open #beliefPopup{display:none!important}
     if (_amtEl && _amtEl.value !== _amtVal) _amtEl.value = _amtVal;
     var btn = S.mode === "points" ? $("flPointsBtn") : $("flNftBtn");
     if (!btn) { failRun("Connect your wallet to use NFT mode, or switch to Points."); return; }
-    try { if (btn.disabled) btn.disabled = false; btn.click(); } catch (e1) {}
+    var accepted = false;
+    try {
+      if (btn.disabled) btn.disabled = false;
+      btn.click();
+      accepted = !!btn.disabled; // app.js sets busy + disables the button synchronously when it accepts
+    } catch (e1) {}
     S.poll = setInterval(function () { poll(tok); }, 100);
+    // If the existing handler ignored the click (e.g. previous flip still busy)
+    // stop quickly with a clear message instead of rolling forever.
+    setTimeout(function () {
+      if (tok !== S.runToken || S.result || accepted) return;
+      if (btn.disabled) return;
+      var mNow = S.mode === "points" ? snap("flPointsMsg") : snap("flNftMsg");
+      if (mNow) return;
+      var rNow = S.mode === "points" ? snap("flResult") : snap("flNftResult");
+      if (rNow && !PROGRESS_RE.test(rNow)) return;
+      failRun(S.mode === "points"
+        ? "Couldn’t start the spin — your previous flip may still be finishing. Try again in a moment."
+        : "Couldn’t start the spin — confirm in your wallet and try again.");
+    }, 600);
   }
 
   /* ---------------- wallet sync (disconnect / switch account) ---------------- */
