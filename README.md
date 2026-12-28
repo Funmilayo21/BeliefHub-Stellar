@@ -62,6 +62,7 @@ These transactions were submitted with the exact `api/stellar-anchor.js` in this
 | Full handler run (3 approved winners, backend stubbed) | `f1b933efed5ea0b75a36350f2b70be44a0a856cd3759eb812b17746186d42700` | 6487712 | `belief_full-orbit-demo` → `8005943e4c77750e77e5318ec6314494311b80c24e6239c7c22795cab68d76aa` |
 | Re-run against the final delivered file | `3901ffedb99280ddc1a50087e2349f360f0e0df8514d0d2f05152790c2bc238b` | 6487752 | `belief_full-orbit-demo` → `8005943e4c77750e77e5318ec6314494311b80c24e6239c7c22795cab68d76aa` |
 | Re-run after deliverables restore | `94cc2238d6b34d3b1ed0ea74aa68f9457d5df0a8f69686b33cc418bc6c6a0e06` | 6487791 | `belief_full-orbit-demo` → `8005943e4c77750e77e5318ec6314494311b80c24e6239c7c22795cab68d76aa` |
+| Re-run after GitHub Import update | `58deaa2014ec14e73314c6f11db365d69598f264ed28dc39c38547da6426ce5f` | 6488056 | `belief_full-orbit-demo` → `8005943e4c77750e77e5318ec6314494311b80c24e6239c7c22795cab68d76aa` |
 
 Verify any of them at `https://stellar.expert/explorer/testnet/tx/<hash>` or with Horizon:
 `https://horizon-testnet.stellar.org/transactions/<hash>` and
@@ -91,14 +92,18 @@ Copy `.env.example` for the list. Never commit a real `S…` seed.
 
 The site is a static Vercel deployment plus zero-dependency serverless functions in `api/`.
 
-1. Fork `Funmilayo21/BeliefNFT`, upload the changed files from this overlay (see
-   `SETUP-STEPS.md`), then import the fork at https://vercel.com/new (framework preset: Other,
-   no build command, output directory `.`).
-2. In the Vercel project add `STELLAR_SECRET` (and optionally `STELLAR_PUBLIC_KEY`).
+1. Create a new public repo from `Funmilayo21/BeliefNFT` via GitHub Import
+   (https://github.com/new/import, e.g. `belief-hub-stellar`), then unzip
+   `belief-stellar-fork-files.zip` and upload its files to the new repo
+   (see `STELLAR-SETUP.md` / the delivery's `SETUP-STEPS.md`).
+2. Import the new repo at https://vercel.com/new (framework preset: Other, no build command,
+   output directory `.`), and add `STELLAR_SECRET` (and optionally `STELLAR_PUBLIC_KEY`) in
+   Vercel → Project → Settings → Environment Variables.
 3. Create a free testnet keypair at https://laboratory.stellar.org (Account Creator, Testnet) and
    fund it at `https://friendbot.stellar.org/?addr=<G…>`.
-4. Paste the updated `Code.gs` changes into the Apps Script project and
-   Deploy → Manage deployments → Edit → Version: New version → Deploy.
+4. In the **existing** Apps Script project, paste the patched `Code.gs` (delivered separately as
+   `outputs/Code.gs`; see `Code.gs.PATCH.md`), then
+   Deploy → Manage deployments → Edit existing deployment → Version: New version → Deploy.
 5. Open the deployed site → `#manager` → sign in → open a campaign → approve/raffle winners →
    **Anchor on Stellar testnet**.
 6. Verify the returned hash on Stellar Expert (testnet).
@@ -114,5 +119,5 @@ function).
 - `api/campaign.js`, `api/campaign-image.js`, `api/page.js`, `api/verify-turnstile.js` — existing link-preview and Turnstile functions (unchanged).
 - `app.js` — campaign manager console + public campaign page; includes the "Anchor on Stellar testnet" card and the public "Results anchored on Stellar testnet" badge.
 - `index.html` — app shell (script cache version bumped).
-- `Code.gs` — Google Apps Script backend (campaign sheets + new `saveCampaignAnchor` action).
+- `Code.gs` — Google Apps Script backend (kept in Apps Script, not in this repo; patched copy delivered separately with the `saveCampaignAnchor` action).
 - `vercel.json` — headers, CSP and rewrites (unchanged; the anchor call is same-origin and the explorer link is a normal external link).

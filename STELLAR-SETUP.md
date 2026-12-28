@@ -1,6 +1,6 @@
-# Stellar testnet anchor — quick setup (fork + Vercel + Apps Script)
+# Stellar testnet anchor — quick setup (new repo + Vercel + existing Apps Script)
 
-This repo is a fork of `Funmilayo21/BeliefNFT` with the Stellar testnet campaign-result anchor.
+This repo was created from `Funmilayo21/BeliefNFT` via GitHub Import with the Stellar testnet campaign-result anchor files added.
 Full click-by-click instructions (with screenshots-level detail) are in the delivery's
 `SETUP-STEPS.md`; this is the short version for the repo.
 
@@ -29,19 +29,19 @@ Full click-by-click instructions (with screenshots-level detail) are in the deli
 
 1. Open https://script.google.com → open the existing BELIEF backend project attached to the
    campaign Google Sheet.
-2. Apply the six edits from the delivery's `Code.gs.PATCH.md` to the existing `Code.gs`:
-   append `stellarTx`, `stellarAnchoredAt`, `stellarHash` to `CAMP_CAMPAIGNS_HEADERS`; return them
-   in `campPublicCampaign`; preserve/initialise them in `campSaveCampaign`; add `campSaveAnchor`;
-   add `saveCampaignAnchor` to `allowed` and the dispatch chain in `campaignHandle`.
+2. Paste the patched `outputs/Code.gs` (delivered separately) over the existing `Code.gs` — it is
+   the current backend with `stellarTx`, `stellarAnchoredAt`, `stellarHash` added to
+   `CAMP_CAMPAIGNS_HEADERS`, returned in `campPublicCampaign`, preserved in `campSaveCampaign`,
+   plus the `campSaveAnchor` function and the `saveCampaignAnchor` route. If your live file has
+   newer changes, apply the six edits from `Code.gs.PATCH.md` instead.
 3. **Deploy → Manage deployments → pencil (Edit) on the existing deployment → Version: New version
    → Deploy.** Keep *Execute as: Me* and *Who has access: Anyone*.
-4. Do not replace the whole `Code.gs` unless you know your live file matches the base copy — the
-   live file may contain newer actions (`panelDiscordBundle`, `managerWinnersList`,
-   `managerRepickWinners`).
+4. Do NOT create a new Apps Script project — the existing project holds the Sheet binding, manager
+   accounts and Script Properties.
 
 ## 4. Test
 
-1. Open your fork deployment → `#manager` → sign in → open a campaign with approved winners.
+1. Open your new deployment → `#manager` → sign in → open a campaign with approved winners.
 2. Click **Anchor on Stellar testnet** → expect a green message and a tx link.
 3. Verify on https://stellar.expert/explorer/testnet/tx/<hash>: successful tx with one
    **Manage Data** operation, name `belief_<slug>`.
@@ -58,5 +58,6 @@ funded account `GBKHROBGWUINF4ULFGBJQW2QVDTLQPQT6QL46PWKAOFUDM2MWC4FEEWD`):
 - `f1b933efed5ea0b75a36350f2b70be44a0a856cd3759eb812b17746186d42700` — ledger 6487712
 - `3901ffedb99280ddc1a50087e2349f360f0e0df8514d0d2f05152790c2bc238b` — ledger 6487752
 - `94cc2238d6b34d3b1ed0ea74aa68f9457d5df0a8f69686b33cc418bc6c6a0e06` — ledger 6487791
+- `58deaa2014ec14e73314c6f11db365d69598f264ed28dc39c38547da6426ce5f` — ledger 6488056
 
 Testnet only. No mainnet, no token, no Soroban contract.
