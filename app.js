@@ -2617,6 +2617,7 @@ async function _derivedClaimSpends(wallet) {
   try {
     const r = await jsonp({ action: "checkWalletClaims", wallet: wallet }, 6000);
     if (!r || !r.ok) return [];
+    try { seedCommentUsageFromClaimRecords((Array.isArray(r.projectClaims) ? r.projectClaims : []).concat(Array.isArray(r.campaignClaims) ? r.campaignClaims : [])); } catch (e) {}
     const out = [];
     const add = function (c, kind) {
       if (!c || typeof c !== "object") return;
@@ -3493,6 +3494,201 @@ function _taskDoneAll() { try { const v = JSON.parse(localStorage.getItem(K_TASK
 function _taskDoneSave(all) { try { localStorage.setItem(K_TASK_DONE, JSON.stringify(all)); } catch (e) {} }
 function taskDoneGet(scope, id) { const all = _taskDoneAll(); return all[scope + ":" + id] || null; }
 function taskDoneSet(scope, id, url) { const all = _taskDoneAll(); all[scope + ":" + id] = { at: Date.now(), url: url || "" }; _taskDoneSave(all); }
+/* ==========================================================
+   Task comment ownership — one X comment can be credited to
+   only ONE task. A comment is identified by its X status ID.
+   Tracked locally (localStorage) and, when the additive backend
+   snippet apps-script-task-comments.gs is deployed, on the
+   backend too (actions: checkCommentUse / recordCommentUse /
+   getUsedComments) so reuse across devices/browsers is caught.
+   ========================================================== */
+const K_COMMENT_USE = "belief_v2_comment_use";
+const TASK_COMMENT_REUSE_MSG = "This comment was already used for another task. Please leave a fresh comment on this task's post.";
+const TASK_COMMENT_SAME_TASK_MSG = "This comment was already used for this task. Please leave a fresh comment on this task's post.";
+const TASK_COMMENT_WRONG_POST_MSG = "That comment isn't a reply to this task's post. Open this task's post on X, leave a fresh comment there, then paste the link to your comment.";
+
+function parseXCommentLink(raw) {
+  const s = String(raw || "").trim();
+  const m = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/([0-9]+)/i.exec(s);
+  if (!m) return null;
+  return { handle: m[1].toLowerCase(), statusId: m[2] };
+}
+function commentTaskKey(scope, task, index) {
+  const id = (task && task.id != null && String(task.id).trim()) ? String(task.id).trim() : ("idx-" + index);
+  return String(scope || "task") + ":" + id;
+}
+function _commentUseAll() {
+  try { const v = JSON.parse(localStorage.getItem(K_COMMENT_USE) || "{}"); return (v && typeof v === "object") ? v : {}; } catch (e) { return {}; }
+}
+function _commentUseSave(all) { try { localStorage.setItem(K_COMMENT_USE, JSON.stringify(all)); } catch (e) {} }
+function _commentUseRecordLocal(statusId, taskKey, url, wallet) {
+  if (!statusId) return;
+  const all = _commentUseAll();
+  const cur = all[statusId];
+  if (cur && cur.taskKey && cur.taskKey !== taskKey) return; // first owner keeps the comment
+  all[statusId] = {
+    taskKey: String(taskKey || ""),
+    url: String(url || ""),
+    wallet: String(wallet || "").toLowerCase(),
+    at: (cur && cur.at) || Date.now(),
+    derived: !!(cur && cur.derived)
+  };
+  _commentUseSave(all);
+}
+/* Extract comment status IDs from an existing claim/task record returned by the
+   backend (or stored locally). Only comment-type tasks are considered so a
+   task's target post link is never mistaken for a comment. */
+function _commentLinksFromClaimRecord(c) {
+  const out = [];
+  if (!c || typeof c !== "object") return out;
+  const scope = String(c.campaignSlug || c.slug || c.campaign || c.project || "claim");
+  const keyPrefix = (c.campaignSlug || c.slug || c.campaign) ? "campaign:" : "project:";
+  let parsed = c.tasksJson;
+  if (typeof parsed === "string" && parsed.trim()) {
+    try { parsed = JSON.parse(parsed); } catch (e) { parsed = null; }
+  }
+  if (Array.isArray(parsed)) {
+    parsed.forEach(function (it, idx) {
+      if (!it || typeof it !== "object") return;
+      if (String(it.type || "").toLowerCase() !== "comment") return;
+      const link = String(it.link || it.url || it.commentUrl || "");
+      const p = parseXCommentLink(link);
+      if (!p) return;
+      out.push({ statusId: p.statusId, taskKey: keyPrefix + scope + ":" + String(it.id || idx), url: link });
+    });
+  }
+  const taskTexts = Array.isArray(c.tasks) ? c.tasks : (typeof c.tasks === "string" ? c.tasks.split(/\n|\|\|/) : []);
+  taskTexts.forEach(function (line, idx) {
+    const s = String(line || "");
+    if (!/\bcomment\b/i.test(s)) return;
+    const urls = s.match(/https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]+\/status(?:es)?\/[0-9]+/ig) || [];
+    urls.forEach(function (u, j) {
+      const p = parseXCommentLink(u);
+      if (p) out.push({ statusId: p.statusId, taskKey: keyPrefix + scope + ":legacy-" + idx + "-" + j, url: u });
+    });
+  });
+  return out;
+}
+function seedCommentUsageFromClaimRecords(records) {
+  const list = Array.isArray(records) ? records : (records ? [records] : []);
+  if (!list.length) return;
+  const all = _commentUseAll();
+  let changed = false;
+  list.forEach(function (c) {
+    if (!c || typeof c !== "object") return;
+    _commentLinksFromClaimRecord(c).forEach(function (x) {
+      if (!x.statusId || all[x.statusId]) return;
+      all[x.statusId] = { taskKey: x.taskKey, url: x.url, wallet: String(c.wallet || "").toLowerCase(), at: Date.parse(c.timestamp || c.ts || "") || 0, derived: true };
+      changed = true;
+    });
+  });
+  if (changed) _commentUseSave(all);
+}
+function _commentUsageSeedFromLocalClaims() {
+  try { seedCommentUsageFromClaimRecords(localClaims()); } catch (e) {}
+  return _commentUseAll();
+}
+function checkCommentReuseLocal(statusId, taskKey) {
+  if (!statusId) return null;
+  const all = _commentUsageSeedFromLocalClaims();
+  const rec = all[statusId];
+  if (!rec) return null;
+  if (rec.taskKey === taskKey) return { sameTask: true, rec: rec };
+  return { sameTask: false, rec: rec };
+}
+function _taskCommentsBackendCall(action, params, timeoutMs) {
+  if (typeof CONFIG === "undefined" || !CONFIG || !CONFIG.endpoint) return Promise.resolve({ ok: false, unavailable: true });
+  const req = Object.assign({ action: action }, params || {});
+  let p;
+  try { p = backendAction(req, timeoutMs || 8000); } catch (e) { return Promise.resolve({ ok: false, unavailable: true }); }
+  return Promise.resolve(p).catch(function () { return { ok: false, unavailable: true }; });
+}
+async function checkCommentUseRemote(statusId, taskKey, targetStatusId, xHandle, commentUrl) {
+  const r = await _taskCommentsBackendCall("checkCommentUse", {
+    commentStatusId: statusId,
+    taskKey: taskKey,
+    targetStatusId: targetStatusId || "",
+    xHandle: xHandle || "",
+    commentUrl: commentUrl || ""
+  }, 8000);
+  if (!r || typeof r !== "object") return { available: false };
+  if (r.ok === false) {
+    if (r.code === "already_used" || r.code === "wrong_post") {
+      return { available: true, used: r.code === "already_used", sameTask: false, wrongPost: r.code === "wrong_post", message: r.message || r.error || "", usedFor: r.usedFor || null };
+    }
+    return { available: false }; // unknown action / backend not deployed yet
+  }
+  return { available: true, used: !!r.used, sameTask: !!r.sameTask, wrongPost: !!r.wrongPost, message: r.message || "", usedFor: r.usedFor || null };
+}
+function recordCommentUseRemote(wallet, taskKey, taskId, statusId, targetStatusId, commentUrl, xHandle, scope) {
+  return _taskCommentsBackendCall("recordCommentUse", {
+    wallet: wallet || "",
+    taskKey: taskKey || "",
+    taskId: taskId || "",
+    commentStatusId: statusId || "",
+    targetStatusId: targetStatusId || "",
+    commentUrl: commentUrl || "",
+    xHandle: xHandle || "",
+    scope: scope || ""
+  }, 8000);
+}
+async function verifyCommentLinkForTask(opts) {
+  opts = opts || {};
+  const raw = String(opts.raw || "").trim();
+  const task = opts.task || {};
+  const taskKey = String(opts.taskKey || "");
+  const allowSameTask = !!opts.allowSameTask;
+  const pasted = parseXCommentLink(raw);
+  if (!pasted || !pasted.statusId) return { ok: false, error: "Paste a valid link to your comment (https://x.com/…/status/…)." };
+  const target = parseXCommentLink(task.url || "");
+  if (!target || !target.statusId) return { ok: false, error: "This comment task has no post link configured, so the comment can't be verified." };
+  if (pasted.statusId === target.statusId) return { ok: false, error: "That is the original post, not your comment. Open the post, write your comment, then paste the link to your comment." };
+  const me = String(opts.userHandle || "").replace(/^@+/, "").toLowerCase();
+  if (me && pasted.handle && pasted.handle !== me) return { ok: false, error: "That comment is from @" + pasted.handle + ", but your handle is @" + me + ". Comment from the account you are claiming with." };
+  // The link must not be another task's target post (a post link, not a comment).
+  const otherTasks = Array.isArray(opts.otherTasks) ? opts.otherTasks : [];
+  for (let k = 0; k < otherTasks.length; k++) {
+    const ot = otherTasks[k];
+    if (!ot || ot.type !== "comment") continue;
+    const op = parseXCommentLink(ot.url || "");
+    if (op && op.statusId && op.statusId === pasted.statusId) {
+      return { ok: false, error: TASK_COMMENT_WRONG_POST_MSG };
+    }
+  }
+  const otherLinks = Array.isArray(opts.otherLinks) ? opts.otherLinks : [];
+  for (let k = 0; k < otherLinks.length; k++) {
+    const ol = parseXCommentLink(otherLinks[k]);
+    if (ol && ol.statusId === pasted.statusId) return { ok: false, error: TASK_COMMENT_REUSE_MSG };
+  }
+  const local = checkCommentReuseLocal(pasted.statusId, taskKey);
+  if (local && !(allowSameTask && local.sameTask)) {
+    return { ok: false, error: local.sameTask ? TASK_COMMENT_SAME_TASK_MSG : TASK_COMMENT_REUSE_MSG };
+  }
+  const remote = await checkCommentUseRemote(pasted.statusId, taskKey, target.statusId, me, raw);
+  if (remote && remote.available) {
+    if (remote.wrongPost) return { ok: false, error: remote.message || TASK_COMMENT_WRONG_POST_MSG };
+    if (remote.used && !(allowSameTask && remote.sameTask)) {
+      return { ok: false, error: remote.sameTask ? TASK_COMMENT_SAME_TASK_MSG : (remote.message && /another task/i.test(remote.message) ? remote.message : TASK_COMMENT_REUSE_MSG) };
+    }
+  }
+  return { ok: true, statusId: pasted.statusId, targetStatusId: target.statusId, handle: pasted.handle || me, url: raw };
+}
+async function validateTaskCommentLinksForSubmit(tasks, state, userHandle, wallet, scopeKey) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const st = state && state[i];
+    if (!t || t.type !== "comment" || !st || !st.done || !st.link) continue;
+    const taskKey = commentTaskKey(scopeKey, t, i);
+    const otherTasks = list.filter(function (_, j) { return j !== i; });
+    const otherLinks = list.map(function (tt, j) { return (j !== i && tt.type === "comment" && state[j] && state[j].link) ? state[j].link : ""; }).filter(Boolean);
+    const res = await verifyCommentLinkForTask({ raw: st.link, task: t, taskKey: taskKey, userHandle: userHandle, wallet: wallet, otherTasks: otherTasks, otherLinks: otherLinks, allowSameTask: true });
+    if (!res.ok) return { ok: false, index: i, error: res.error };
+    _commentUseRecordLocal(res.statusId, taskKey, st.link, wallet);
+    try { recordCommentUseRemote(wallet, taskKey, t.id || String(i), res.statusId, res.targetStatusId, st.link, userHandle, scopeKey); } catch (e) {}
+  }
+  return { ok: true };
+}
 function taskPendingScope(scope) { const all = _taskPendingAll(); const out = []; Object.keys(all).forEach((k) => { if (k.indexOf(scope + ":") === 0) out.push({ key: k, i: k.slice(scope.length + 1), rec: all[k] }); }); return out; }
 function taskScopeRegister(scope, handlers) {
   // Only one campaign scope is active at a time.
@@ -4070,15 +4266,19 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     return parsed || { handle: null, statusId: null };
   }
 
-  function verifyTaskLink(task, raw, userHandle) {
+  function verifyTaskLink(task, raw, userHandle, taskKey) {
     const pasted = parseXLink(raw);
     if (!pasted) return { ok: false, error: "Paste a valid X link (https://x.com/…)." };
     const target = taskTarget(task);
     const me = String(userHandle || "").replace(/^@+/, "").toLowerCase();
     if (task.type === "comment") {
       if (!pasted.statusId) return { ok: false, error: "Paste the link to your comment on the post (it contains /status/…)." };
-      if (target.statusId && pasted.statusId === target.statusId) return { ok: false, error: "That is the original post, not your comment. Open the post, write your comment, then paste the link to your comment." };
+      if (!target.statusId) return { ok: false, error: "This comment task has no post link configured, so the comment can't be verified." };
+      if (pasted.statusId === target.statusId) return { ok: false, error: "That is the original post, not your comment. Open the post, write your comment, then paste the link to your comment." };
       if (me && pasted.handle && pasted.handle !== me) return { ok: false, error: "That comment is from @" + pasted.handle + ", but your handle is @" + me + ". Comment from the account you are claiming with." };
+      const key = taskKey || commentTaskKey("comment", task, 0);
+      const local = checkCommentReuseLocal(pasted.statusId, key);
+      if (local && !local.sameTask) return { ok: false, error: TASK_COMMENT_REUSE_MSG };
       return { ok: true, note: "Comment verified for @" + (pasted.handle || me || "your account") + ". Follow, like and repost are confirmed with it." };
     }
     if (task.type === "repost") {
@@ -4195,28 +4395,48 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       });
     });
     $$("[data-tverify]", C.taskList).forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const i = btn.dataset.tverify;
         const task = tasks[i];
         const input = $('[data-tlink="' + i + '"]', C.taskList);
         const status = $('[data-tstatus="' + i + '"]', C.taskList);
         const rawHandle = C.handleInput.value.trim();
         if (!X_HANDLE.test(rawHandle)) {
-          status.className = "task-status err";
-          status.textContent = "Enter your X handle in Step 04 first, then verify your tasks.";
+          if (status) { status.className = "task-status err"; status.textContent = "Enter your X handle in Step 04 first, then verify your tasks."; }
           C.handleInput.classList.add("bad");
           C.handleInput.focus();
           return;
         }
-        const res = verifyTaskLink(task, input.value, rawHandle);
+        const scopeKey = "project:" + ((selectedProject && selectedProject.id) || "belief");
+        const taskKey = commentTaskKey(scopeKey, task, Number(i));
+        if (task && task.type === "comment") {
+          const rawLink = input ? input.value : "";
+          btn.disabled = true;
+          if (status) { status.className = "task-status"; status.textContent = "Checking comment link…"; }
+          const otherTasks = tasks.filter((_, j) => Number(j) !== Number(i));
+          const otherLinks = tasks.map((tt, j) => (Number(j) !== Number(i) && tt.type === "comment" && taskState[j] && taskState[j].link) ? taskState[j].link : "").filter(Boolean);
+          const res = await verifyCommentLinkForTask({ raw: rawLink, task: task, taskKey: taskKey, userHandle: rawHandle, wallet: (verified && verified.wallet) || "", otherTasks: otherTasks, otherLinks: otherLinks });
+          btn.disabled = false;
+          if (!res.ok) {
+            taskState[i] = null;
+            if (status) { status.className = "task-status err"; status.textContent = res.error; }
+          } else {
+            taskState[i] = { done: true, link: rawLink.trim(), handle: normHandle(rawHandle), commentStatusId: res.statusId, taskKey: taskKey };
+            _commentUseRecordLocal(res.statusId, taskKey, rawLink.trim(), (verified && verified.wallet) || "");
+            recordCommentUseRemote((verified && verified.wallet) || "", taskKey, task.id || String(i), res.statusId, res.targetStatusId, rawLink.trim(), normHandle(rawHandle), scopeKey);
+            if (status) { status.className = "task-status ok"; status.textContent = "✓ Verified — comment verified for @" + (res.handle || normHandle(rawHandle)) + "."; }
+          }
+          paintTasks();
+          refreshSubmit();
+          return;
+        }
+        const res = verifyTaskLink(task, input ? input.value : "", rawHandle, taskKey);
         if (!res.ok) {
           taskState[i] = null;
-          status.className = "task-status err";
-          status.textContent = res.error;
+          if (status) { status.className = "task-status err"; status.textContent = res.error; }
         } else {
-          taskState[i] = { done: true, link: input.value.trim(), handle: normHandle(rawHandle) };
-          status.className = "task-status ok";
-          status.textContent = "✓ Verified — " + res.note;
+          taskState[i] = { done: true, link: (input ? input.value : "").trim(), handle: normHandle(rawHandle) };
+          if (status) { status.className = "task-status ok"; status.textContent = "✓ Verified — " + res.note; }
         }
         paintTasks();
         refreshSubmit();
@@ -4710,6 +4930,18 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     C.handleInput.classList.remove("bad");
     setMsg(C.handleMsg, "");
     setMsg(C.formMsg, "");
+    // Enforce one comment per task: verify each comment link targets its own
+    // post and has not been used for another task (local + backend).
+    const _checkTasks = getProjectTasks(selectedProject);
+    const _checkScope = "project:" + ((selectedProject && selectedProject.id) || "belief");
+    const _commentCheck = await validateTaskCommentLinksForSubmit(_checkTasks, taskState, C.handleInput.value, verified.wallet, _checkScope);
+    if (!_commentCheck.ok) {
+      if (_commentCheck.index != null) taskState[_commentCheck.index] = null;
+      setMsg(C.formMsg, _commentCheck.error);
+      paintTasks();
+      refreshSubmit();
+      return;
+    }
     const _dlp = DeviceLock.check("p:" + (verified.project || (selectedProject && selectedProject.id) || ""), verified.wallet);
     if (_dlp) {
       setMsg(C.formMsg, _dlp);
@@ -5020,7 +5252,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (!st || !st.done || !st.link) return;
       const t = tasks[k];
       if (!t) return;
-      const res = verifyTaskLink(t, st.link, C.handleInput.value);
+      const scopeKey = "project:" + ((selectedProject && selectedProject.id) || "belief");
+      const res = verifyTaskLink(t, st.link, C.handleInput.value, commentTaskKey(scopeKey, t, Number(k)));
       const status = $('[data-tstatus="' + k + '"]', C.taskList);
       if (!res.ok) {
         taskState[k] = null;
@@ -12406,12 +12639,13 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     status.textContent = "✓ Verified — tags " + uniq.slice(0, need).map((h) => "@" + h).join(", ") + ".";
     cpPaintTaskClasses(); cpRefreshSubmit();
   }
-  function cpVerifyComment(i) {
+  async function cpVerifyComment(i) {
     const tasks = cpTasks();
     const t = tasks[i];
     const list = document.getElementById("cpTaskList");
     const linkEl = list.querySelector('[data-cplink="' + i + '"]');
     const status = list.querySelector('[data-cpstatus="' + i + '"]');
+    const btn = list.querySelector('[data-cpverify="' + i + '"]');
     const own = cpOwnHandle();
     if (!own) {
       status.className = "task-status err";
@@ -12420,29 +12654,35 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (hi) { hi.classList.add("bad"); hi.focus(); }
       return;
     }
-    const parsed = parseXPost(linkEl ? linkEl.value : "");
-    if (!parsed || !parsed.statusId) {
+    const rawLink = linkEl ? linkEl.value.trim() : "";
+    const scopeKey = "campaign:" + (cp.slug || "");
+    const taskKey = commentTaskKey(scopeKey, t, i);
+    if (btn) btn.disabled = true;
+    status.className = "task-status";
+    status.textContent = "Checking comment link…";
+    const otherTasks = tasks.filter((_, j) => j !== i);
+    const otherLinks = tasks.map((tt, j) => (j !== i && tt.type === "comment" && cp.taskState[j] && cp.taskState[j].link) ? cp.taskState[j].link : "").filter(Boolean);
+    const res = await verifyCommentLinkForTask({
+      raw: rawLink,
+      task: t,
+      taskKey: taskKey,
+      userHandle: own.raw,
+      wallet: (cp.verified && cp.verified.wallet) || "",
+      otherTasks: otherTasks,
+      otherLinks: otherLinks
+    });
+    if (btn) btn.disabled = false;
+    if (!res.ok) {
       cp.taskState[i] = null;
       status.className = "task-status err";
-      status.textContent = "Paste a valid link to your comment (https://x.com/…/status/…).";
+      status.textContent = res.error;
       cpPaintTaskClasses(); cpRefreshSubmit(); return;
     }
-    const target = parseXPost(t.url || "");
-    if (target && target.statusId && parsed.statusId === target.statusId) {
-      cp.taskState[i] = null;
-      status.className = "task-status err";
-      status.textContent = "That is the original post, not your comment. Paste the link to your comment.";
-      cpPaintTaskClasses(); cpRefreshSubmit(); return;
-    }
-    if (parsed.handle !== own.bare) {
-      cp.taskState[i] = null;
-      status.className = "task-status err";
-      status.textContent = "That comment is from @" + parsed.handle + ", but your handle is @" + own.bare + ". Comment from the account you are claiming with.";
-      cpPaintTaskClasses(); cpRefreshSubmit(); return;
-    }
-    cp.taskState[i] = { done: true, link: linkEl.value.trim(), tweetLinks: [linkEl.value.trim()] };
+    cp.taskState[i] = { done: true, link: rawLink, tweetLinks: [rawLink], commentStatusId: res.statusId, taskKey: taskKey };
+    _commentUseRecordLocal(res.statusId, taskKey, rawLink, (cp.verified && cp.verified.wallet) || "");
+    recordCommentUseRemote((cp.verified && cp.verified.wallet) || "", taskKey, t.id || String(i), res.statusId, res.targetStatusId, rawLink, own.raw, scopeKey);
     status.className = "task-status ok";
-    status.textContent = "✓ Verified — comment link accepted for @" + parsed.handle + ".";
+    status.textContent = "✓ Verified — comment link accepted for @" + res.handle + ".";
     cpPaintTaskClasses(); cpRefreshSubmit();
   }
   function cpRefreshSubmit() {
@@ -12471,6 +12711,19 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     if (handleEl) handleEl.classList.remove("bad");
     cpMsg("cpHandleMsg", "");
     cpMsg("cpFormMsg", "");
+    // Enforce one comment per task: verify each comment link targets its own
+    // post and has not been used for another task (local + backend).
+    const _commentCheck = await validateTaskCommentLinksForSubmit(tasks, cp.taskState, own.raw, cp.verified.wallet, "campaign:" + cp.camp.slug);
+    if (!_commentCheck.ok) {
+      if (_commentCheck.index != null) {
+        cp.taskState[_commentCheck.index] = null;
+        const stBad = document.querySelector('#cpTaskList [data-cpstatus="' + _commentCheck.index + '"]');
+        if (stBad) { stBad.className = "task-status err"; stBad.textContent = _commentCheck.error; }
+      }
+      cpMsg("cpFormMsg", _commentCheck.error);
+      cpPaintTasks(); cpRefreshSubmit();
+      return;
+    }
     const _dlc = DeviceLock.check("c:" + cp.camp.slug, cp.verified.wallet);
     if (_dlc) {
       cpMsg("cpFormMsg", _dlc);
