@@ -2483,56 +2483,223 @@ async function computeFlipPointsNet(wallet) {
   return { net: 0 };
 }
 
-/* ---------- spent points ledger (raffle entries consume points) ----------
-   Points used to enter a claim/raffle are recorded locally immediately and sent
-   to the backend with the claim payload (pointsUsed / pointsSpent). The backend
-   should persist them and expose them via getPointsSpent; when that action is
-   available we use the larger of local/server totals so points can never be
-   reused for another raffle. */
+/* ---------- spent points ledger (claims + raffle entries consume points) ----------
+   Points used to enter a claim or campaign raffle are:
+     1. recorded locally immediately (offline fallback + instant UI update),
+     2. synced to the backend action `spendPoints` (idempotent per claim ref) so
+        the deduction follows the wallet across devices/browsers, and
+     3. read back via `getPointsSpent` + the wallet's existing claim records
+        (checkWalletClaims), so claims made before the ledger existed are also
+        subtracted when the backend stored their pointsUsed/pointsSpent value.
+   The spend is NEVER returned: a claim that is later rejected/removed still
+   keeps its points spent, matching the previous localStorage behaviour. */
 const K_POINTS_SPENT = "belief_points_spent_v1";
 function _spentAll() {
   try { const o = JSON.parse(localStorage.getItem(K_POINTS_SPENT) || "{}"); return (o && typeof o === "object") ? o : {}; } catch (e) { return {}; }
 }
 function _spentSave(o) { try { localStorage.setItem(K_POINTS_SPENT, JSON.stringify(o)); } catch (e) {} }
+
+/* How many points a tier actually costs. Points are charged only when the
+   wallet does NOT qualify by holding the NFT threshold. A tier configured with
+   NFT threshold 0 and a points cost (e.g. a "5-point claim spot") is qualified
+   by points, so it costs its points. Both 0 means free qualification. */
+function computePointsCost(tierPts, tierNft, count, points) {
+  const pts = Math.max(0, Math.floor(Number(tierPts) || 0));
+  const needNft = Math.max(0, Math.floor(Number(tierNft) || 0));
+  const haveNft = Math.max(0, Math.floor(Number(count) || 0));
+  const avail = Math.max(0, Math.floor(Number(points) || 0));
+  if (pts <= 0 || avail < pts) return 0;
+  if (needNft > 0 && haveNft >= needNft) return 0;
+  return pts;
+}
+/* Eligibility for one tier: no requirement qualifies; otherwise either the NFT
+   threshold (when > 0) or the points cost (when > 0) qualifies. */
+function tierQualifies(count, needNft, needPts, points) {
+  const nft = Math.max(0, Math.floor(Number(needNft) || 0));
+  const pts = Math.max(0, Math.floor(Number(needPts) || 0));
+  const haveNft = Math.max(0, Math.floor(Number(count) || 0));
+  const avail = Math.max(0, Math.floor(Number(points) || 0));
+  if (nft <= 0 && pts <= 0) return true;
+  if (nft > 0 && haveNft >= nft) return true;
+  if (pts > 0 && avail >= pts) return true;
+  return false;
+}
+
+function _spentEntriesLocal(wallet) {
+  const w = String(wallet || "").toLowerCase();
+  if (!EVM.test(w)) return [];
+  const all = _spentAll();
+  const list = Array.isArray(all[w]) ? all[w] : [];
+  return list.filter((x) => x && typeof x === "object").map((x) => ({
+    id: String(x.id || ""),
+    points: Math.max(0, Math.floor(Number(x.points) || 0)),
+    project: String(x.project || ""),
+    campaign: String(x.campaign || ""),
+    at: Number(x.at) || 0,
+    synced: !!x.synced
+  }));
+}
 function recordPointsSpent(wallet, entry) {
   const w = String(wallet || "").toLowerCase();
   const pts = Math.max(0, Math.floor(Number(entry && entry.points) || 0));
-  if (!EVM.test(w) || pts <= 0) return;
+  if (!EVM.test(w) || pts <= 0) return null;
   const all = _spentAll();
   const list = Array.isArray(all[w]) ? all[w] : [];
   const id = String((entry && entry.id) || ("sp-" + Date.now()));
-  if (!list.some((x) => x && String(x.id) === id)) {
-    list.push({ id: id, points: pts, project: String((entry && entry.project) || ""), campaign: String((entry && entry.campaign) || ""), at: Date.now() });
+  let rec = list.find((x) => x && String(x.id) === id);
+  if (!rec) {
+    rec = { id: id, points: pts, project: String((entry && entry.project) || ""), campaign: String((entry && entry.campaign) || ""), at: Date.now(), synced: false };
+    list.push(rec);
     all[w] = list;
     _spentSave(all);
   }
+  return rec;
 }
 function localSpentPoints(wallet) {
-  const w = String(wallet || "").toLowerCase();
-  if (!EVM.test(w)) return 0;
-  const all = _spentAll();
-  const list = Array.isArray(all[w]) ? all[w] : [];
-  return list.reduce((n, x) => n + Math.max(0, Math.floor(Number(x && x.points) || 0)), 0);
+  return _spentEntriesLocal(wallet).reduce((n, x) => n + Math.max(0, Math.floor(Number(x && x.points) || 0)), 0);
 }
+
 const _serverSpentCache = new Map();
+const _spentFlushInFlight = new Map();
+/* Push any not-yet-synced local spend records to the backend ledger. Safe to
+   call repeatedly: spendPoints is idempotent per ref (claim id). */
+function flushPendingSpends(wallet) {
+  const w = String(wallet || "").toLowerCase();
+  if (!CONFIG.endpoint || !EVM.test(w)) return Promise.resolve();
+  if (_spentFlushInFlight.has(w)) return _spentFlushInFlight.get(w);
+  const p = (async function () {
+    const all = _spentAll();
+    const list = Array.isArray(all[w]) ? all[w] : [];
+    let changed = false;
+    for (const e of list) {
+      if (!e || e.synced) continue;
+      if (e.lastTry && (Date.now() - e.lastTry) < 60000) continue;
+      try {
+        const r = await backendAction({ action: "spendPoints", wallet: w, points: e.points, amount: e.points, ref: String(e.id || ""), reason: e.reason || "claim", project: e.project || "", campaign: e.campaign || "", timestamp: new Date(e.at || Date.now()).toISOString() }, 8000);
+        if (r && r.ok) { e.synced = true; delete e.lastTry; delete e.syncError; changed = true; }
+        else { e.lastTry = Date.now(); e.syncError = String((r && r.error) || "error"); changed = true; }
+      } catch (err) {
+        e.lastTry = Date.now(); changed = true;
+      }
+    }
+    if (changed) _spentSave(all);
+  })();
+  _spentFlushInFlight.set(w, p);
+  return p.then(function (v) { try { _spentFlushInFlight.delete(w); } catch (e) {} return v; }, function (err) { try { _spentFlushInFlight.delete(w); } catch (e) {} throw err; });
+}
+
+function _normSpentEntry(e) {
+  if (!e || typeof e !== "object") return null;
+  const pts = Math.floor(Number(e.points != null ? e.points : (e.amount != null ? e.amount : e.pointsSpent)) || 0);
+  if (!(pts > 0)) return null;
+  const id = String(e.ref || e.id || e.claimId || "").trim();
+  if (!id) return null;
+  return { id: id, points: pts, project: String(e.project || ""), campaign: String(e.campaign || "") };
+}
+function _claimPointsUsed(c) {
+  if (!c || typeof c !== "object") return 0;
+  const raw = c.pointsUsed != null ? c.pointsUsed : (c.pointsSpent != null ? c.pointsSpent : (c.points_used != null ? c.points_used : (c.points_spent != null ? c.points_spent : c.pointsCost)));
+  return Math.max(0, Math.floor(Number(raw) || 0));
+}
+function _serverSpentFromResponse(r) {
+  if (!r || !r.ok) return { entries: [], total: 0 };
+  const entries = [];
+  const list = Array.isArray(r.entries) ? r.entries : (Array.isArray(r.rows) ? r.rows : []);
+  list.forEach((e) => { const n = _normSpentEntry(e); if (n) entries.push(n); });
+  const total = Math.max(0, Math.floor(Number(r.pointsSpent != null ? r.pointsSpent : (r.spentPoints != null ? r.spentPoints : (r.total != null ? r.total : r.spent))) || 0));
+  return { entries: entries, total: total };
+}
+/* Existing claim records may already carry pointsUsed/pointsSpent. Derive the
+   spend from them so claims made before the PointsSpent ledger existed still
+   reduce the balance on every device. */
+async function _derivedClaimSpends(wallet) {
+  if (!CONFIG.endpoint || !EVM.test(wallet || "")) return [];
+  try {
+    const r = await jsonp({ action: "checkWalletClaims", wallet: wallet }, 6000);
+    if (!r || !r.ok) return [];
+    const out = [];
+    const add = function (c, kind) {
+      if (!c || typeof c !== "object") return;
+      const pts = _claimPointsUsed(c);
+      if (!(pts > 0)) return;
+      const id = String(c.id || c.claimId || ((kind === "campaign" ? "camp:" : "claim:") + (c.project || c.slug || c.campaignSlug || "") + ":" + (c.wallet || ""))).trim();
+      if (!id) return;
+      out.push({ id: id, points: pts, project: kind === "project" ? String(c.project || "belief") : "campaign", campaign: kind === "campaign" ? String(c.slug || c.campaignSlug || "") : "" });
+    };
+    (Array.isArray(r.projectClaims) ? r.projectClaims : []).forEach(function (c) { add(c, "project"); });
+    (Array.isArray(r.campaignClaims) ? r.campaignClaims : []).forEach(function (c) { add(c, "campaign"); });
+    return out;
+  } catch (e) { return []; }
+}
+/* Merge every source by ref so a spend recorded in more than one place (local
+   mirror + server ledger + claim record) is only counted once. */
+function _mergeSpentTotals(localList, serverEntries, derivedEntries, serverTotal) {
+  const map = new Map();
+  const sameScope = function (a, b) {
+    return a.points === b.points && String(a.project || "") === String(b.project || "") && String(a.campaign || "") === String(b.campaign || "");
+  };
+  const add = function (e, source) {
+    const id = String(e.id || "").trim();
+    if (!id || !(e.points > 0)) return;
+    const cur = map.get(id);
+    if (cur) { if (e.points > cur.points) cur.points = e.points; return; }
+    // Same spend seen through another source with a different ref (e.g. a
+    // legacy local "claim-<ts>" mirroring a backend claim id) is counted once.
+    // A wallet can only hold one claim per project / one entry per campaign.
+    const norm = { id: id, points: e.points, project: String(e.project || ""), campaign: String(e.campaign || "") };
+    for (const m of map.values()) {
+      if (m.source !== source && sameScope(m, norm)) return;
+    }
+    norm.source = source;
+    map.set(id, norm);
+  };
+  (derivedEntries || []).forEach(function (e) { add(e, "derived"); });
+  (serverEntries || []).forEach(function (e) { add(e, "server"); });
+  (localList || []).forEach(function (e) { add(e, "local"); });
+  let sum = 0;
+  map.forEach(function (m) { sum += m.points; });
+  return Math.max(sum, Math.max(0, Math.floor(Number(serverTotal) || 0)));
+}
 async function getSpentPoints(wallet) {
   const w = String(wallet || "").toLowerCase();
-  const local = localSpentPoints(w);
-  if (!CONFIG.endpoint || !EVM.test(w)) return local;
+  if (!CONFIG.endpoint || !EVM.test(w)) return localSpentPoints(w);
   const hit = _serverSpentCache.get(w);
-  if (hit && (Date.now() - hit.at) < 10000) return Math.max(local, hit.points);
-  try {
-    const r = await jsonp({ action: "getPointsSpent", wallet: w }, 5000);
-    if (r && r.ok) {
-      const pts = Math.max(0, Math.floor(Number(r.pointsSpent != null ? r.pointsSpent : (r.spentPoints != null ? r.spentPoints : r.spent)) || 0));
-      _serverSpentCache.set(w, { at: Date.now(), points: pts });
-      return Math.max(local, pts);
-    }
-  } catch (e) { /* backend action not deployed yet — local ledger still applies */ }
-  return local;
+  if (hit && (Date.now() - hit.at) < 10000) return hit.points;
+  // Retry any pending local spends first (no-op when the backend action is not deployed yet).
+  try { await flushPendingSpends(w); } catch (e) {}
+  const localList = _spentEntriesLocal(w);
+  const results = await Promise.all([
+    jsonp({ action: "getPointsSpent", wallet: w }, 5000).catch(function () { return null; }),
+    _derivedClaimSpends(w).catch(function () { return []; })
+  ]);
+  const srv = _serverSpentFromResponse(results[0]);
+  const total = _mergeSpentTotals(localList, srv.entries, results[1] || [], srv.total);
+  _serverSpentCache.set(w, { at: Date.now(), points: total });
+  return total;
 }
 function invalidateSpentPointsCache(wallet) {
   try { _serverSpentCache.delete(String(wallet || "").toLowerCase()); } catch (e) {}
+}
+/* Notify the staking / flip views (and any other listener) that a wallet's
+   spent points changed, so the displayed balance updates without a reload. */
+function notifyPointsChanged(wallet) {
+  const w = String(wallet || "").toLowerCase();
+  try { invalidateSpentPointsCache(w); } catch (e) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent("belief:points-changed", { detail: { wallet: w } }));
+    }
+  } catch (e) {}
+}
+/* Record the spend locally immediately, refresh views, and sync it to the
+   backend ledger in the background (pending records retry on the next load).
+   Never throws: a missing/undeployed backend action falls back to local only. */
+async function commitPointsSpend(wallet, entry) {
+  const rec = recordPointsSpent(wallet, entry);
+  if (!rec) return null;
+  notifyPointsChanged(wallet);
+  try { flushPendingSpends(wallet).catch(function () {}); } catch (e) {}
+  return rec;
 }
 async function computeAvailablePoints(wallet) {
   const [pts, flip, spent] = await Promise.all([
@@ -4307,9 +4474,9 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     const gtdByPoints = gtdPts > 0 && points >= gtdPts;
     const fcfsByPoints = fcfsPts > 0 && points >= fcfsPts;
     const spotByPoints = spotPts > 0 && points >= spotPts;
-    const gtdQual = count >= gtdT || gtdByPoints;
-    const fcfsQual = count >= fcfsT || fcfsByPoints;
-    const spotQual = count >= spotT || spotByPoints;
+    const gtdQual = tierQualifies(count, gtdT, gtdPts, points);
+    const fcfsQual = tierQualifies(count, fcfsT, fcfsPts, points);
+    const spotQual = tierQualifies(count, spotT, spotPts, points);
     const gtdBurn = claimChainUse === "solana" ? null : burnRequirement(project, gtdT);
     const fcfsBurn = claimChainUse === "solana" ? null : burnRequirement(project, fcfsT);
     const spotBurn = claimChainUse === "solana" ? null : burnRequirement(project, spotT);
@@ -4343,12 +4510,13 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     }
 
     // Points consumed only when the tier was qualified via staking/flip points
-    // rather than holding enough NFTs.
+    // rather than holding enough NFTs. A tier with NFT threshold 0 and a points
+    // cost (e.g. a 5-point claim spot) IS qualified by points and costs points.
     let pointsUsed = 0;
     if (tier) {
       const tierPts = tier === "gtd" ? gtdPts : tier === "fcfs" ? fcfsPts : tier === "spot" ? spotPts : 0;
       const tierNft = tier === "gtd" ? gtdT : tier === "fcfs" ? fcfsT : tier === "spot" ? spotT : 0;
-      if (tierPts > 0 && count < tierNft && points >= tierPts) pointsUsed = tierPts;
+      pointsUsed = computePointsCost(tierPts, tierNft, count, points);
     }
     if (!tier) {
       if (pmode === "spot") {
@@ -4456,7 +4624,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     C.verifyCopy.innerHTML = "Verified on-chain. You qualify for a <b>" + (tier === "gtd" ? "guaranteed (GTD)" : tier === "fcfs" ? "first-come (FCFS)" : "Spot") +
       "</b> spot for <b>" + esc(project.name) + "</b>. " +
       "Eligible BELIEF: <b>" + count + "</b>" + (blockedByUse > 0 ? " (" + blockedByUse + " already used on this project)" : "") + (points > 0 ? " and <b>" + points + "</b> points" : "") + ". " +
-      (tier === "gtd" && count < gtdT ? "Qualified via points. " : tier === "fcfs" && count < fcfsT ? "Qualified via points. " : tier === "spot" && count < spotT ? "Qualified via points. " : "") +
+      (pointsUsed > 0 ? "Qualified via points — " + pointsUsed + " point" + (pointsUsed === 1 ? "" : "s") + " will be deducted when you submit. " : "") +
       (fellBack ? "The GTD spots are full, so this is an FCFS spot. " : "") +
       (remaining !== null ? (remaining > 0 ? remaining + " spot" + (remaining === 1 ? "" : "s") + " will remain in this tier after yours." : "This is the last spot in this tier.") : "");
 
@@ -4607,8 +4775,9 @@ window.addEventListener("pageshow", () => taskCountdownRun());
           showBlocked(vDup.badge, vDup.html, vDup.variant);
           return;
         }
+        const localClaimId = "local-" + Date.now();
         claims.push({
-          id: "local-" + Date.now(),
+          id: localClaimId,
           timestamp: payload.ts,
           xHandle: handle,
           wallet: verified.wallet,
@@ -4626,7 +4795,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
           userAgent: navigator.userAgent.slice(0, 400)
         });
         writeLocal(K_CLAIMS, claims);
-        if (verified.pointsUsed > 0) recordPointsSpent(verified.wallet, { id: "local-" + Date.now(), points: verified.pointsUsed, project: verified.project });
+        if (verified.pointsUsed > 0) await commitPointsSpend(verified.wallet, { id: localClaimId, points: verified.pointsUsed, project: verified.project });
         finishSuccess();
         return;
       }
@@ -4642,8 +4811,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         throw new Error("Your claim wasn’t saved — the claim server refused it (" + why + "). Please contact the site owner.");
       }
       if (verified.pointsUsed > 0) {
-        recordPointsSpent(verified.wallet, { id: (res.claim && (res.claim.id || res.claim.claimId)) || (res.id || ("claim-" + Date.now())), points: verified.pointsUsed, project: verified.project });
-        invalidateSpentPointsCache(verified.wallet);
+        await commitPointsSpend(verified.wallet, { id: (res.claim && (res.claim.id || res.claim.claimId)) || (res.id || ("claim-" + Date.now())), points: verified.pointsUsed, project: verified.project });
       }
       finishSuccess();
     } catch (err) {
@@ -5292,6 +5460,11 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     } catch (e) { if (!pub) paintPub(); }
   }
 
+  // A claim/raffle spend changes the available balance — repaint immediately.
+  window.addEventListener("belief:points-changed", function () {
+    try { if (account) refreshPublicPoints(); } catch (e) {}
+  });
+
   async function refresh() {
     paintWallet();
     if (account || currentRoute === "stake") refreshPublicPoints();
@@ -5926,6 +6099,14 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     walletLoadPromise = p;
     try { await p; } finally { if (walletLoadPromise === p) walletLoadPromise = null; }
   }
+
+  // A claim/raffle spend changes the available balance — reload the flip stats.
+  window.addEventListener("belief:points-changed", function (ev) {
+    try {
+      const w = (ev && ev.detail && ev.detail.wallet) || "";
+      if (account && (!w || String(account).toLowerCase() === String(w).toLowerCase())) loadWalletData();
+    } catch (e) {}
+  });
 
   async function connect() {
     setMsg(F.walletMsg, "");
@@ -11771,10 +11952,11 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         if (copy) copy.innerHTML = "All GTD and FCFS spots for this campaign are currently claimed. If a claim is rejected or removed, a spot may open up again.";
         return;
       }
-      const holdOk = req.min <= 0 || count >= req.min;
-      const pointsOk = req.chain === "solana" ? true : (req.points <= 0 || points >= req.points);
+      const holdOk = req.min > 0 && count >= req.min;
+      const effPoints = req.chain === "solana" ? 0 : req.points;
+      const pointsOk = effPoints <= 0 || points >= effPoints;
       const anyReq = req.min > 0 || req.points > 0;
-      const qualified = !anyReq || holdOk || pointsOk;
+      const qualified = !anyReq || tierQualifies(count, req.min, effPoints, points);
 
       if (!qualified) {
         if (req.burn && req.min > 0 && req.chain !== "solana") {
@@ -11804,7 +11986,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         return;
       }
 
-      const cpPointsUsed = (req.points > 0 && !holdOk && pointsOk && points >= req.points) ? req.points : 0;
+      const cpPointsUsed = computePointsCost(effPoints, req.min, count, points);
       cp.verified = { wallet: wallet, count: count, points: points, pointsUsed: cpPointsUsed, tier: tier, burn: null, chain: req.chain };
       const vbox = document.getElementById("cpVerifyResult");
       if (!anyReq || tier === "spot") {
@@ -12361,8 +12543,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       setTxt("cpRcHandle", normHandle(own.raw));
       setTxt("cpRcStatus", "Pending approval");
       if (cp.verified.pointsUsed > 0) {
-        recordPointsSpent(cp.verified.wallet, { id: (claim && (claim.id || claim.claimId)) || ("camp-" + Date.now()), points: cp.verified.pointsUsed, project: "campaign", campaign: cp.camp.slug });
-        invalidateSpentPointsCache(cp.verified.wallet);
+        await commitPointsSpend(cp.verified.wallet, { id: (claim && (claim.id || claim.claimId)) || ("camp-" + Date.now()), points: cp.verified.pointsUsed, project: "campaign", campaign: cp.camp.slug });
       }
       try { DCResume.clear(cp.slug); } catch (e) {}
       DeviceLock.set("c:" + cp.camp.slug, cp.verified.wallet);
@@ -13203,9 +13384,9 @@ async function beliefEvaluateClaim(project, wallet) {
   const gtdOpen = gtdCap === 0 || (pc.gtd || 0) < gtdCap;
   const fcfsOpen = fcfsCap === 0 || (pc.fcfs || 0) < fcfsCap;
   const spotOpen = spotCap === 0 || (pc.spot || 0) < spotCap;
-  const gtdQual = count >= th.gtd || (Number(project.gtdPoints) > 0 && points >= Number(project.gtdPoints));
-  const fcfsQual = count >= th.fcfs || (Number(project.fcfsPoints) > 0 && points >= Number(project.fcfsPoints));
-  const spotQual = count >= th.spot || (Number(project.spotPoints) > 0 && points >= Number(project.spotPoints));
+  const gtdQual = tierQualifies(count, th.gtd, Number(project.gtdPoints) || 0, points);
+  const fcfsQual = tierQualifies(count, th.fcfs, Number(project.fcfsPoints) || 0, points);
+  const spotQual = tierQualifies(count, th.spot, Number(project.spotPoints) || 0, points);
   let tier = null;
   if (pmode === "spot") { if (spotQual && spotOpen) tier = "spot"; }
   else if (pmode === "gtd") { if (gtdQual && gtdOpen) tier = "gtd"; }
@@ -13218,7 +13399,7 @@ async function beliefEvaluateClaim(project, wallet) {
   if (tier) {
     const tierPts = tier === "gtd" ? Number(project.gtdPoints) || 0 : tier === "fcfs" ? Number(project.fcfsPoints) || 0 : Number(project.spotPoints) || 0;
     const tierNft = tier === "gtd" ? th.gtd : tier === "fcfs" ? th.fcfs : th.spot;
-    const pointsUsed = (tierPts > 0 && count < tierNft && points >= tierPts) ? tierPts : 0;
+    const pointsUsed = computePointsCost(tierPts, tierNft, count, points);
     return { eligible: true, tier: tier, count: count, heldCount: heldCount, blockedByUse: blockedByUse, points: points, pointsUsed: pointsUsed, wallet: wallet, chain: isSol ? "solana" : "evm", spots: spots, eligibleIds: eligibleIds };
   }
   if ((spotQual && pmode === "spot") || ((gtdQual || fcfsQual) && pmode !== "spot")) {
