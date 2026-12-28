@@ -11099,6 +11099,17 @@ window.addEventListener("pageshow", () => taskCountdownRun());
         '<div class="msg" id="mgrRaffleMsg" style="margin-top:8px"></div>' +
         '<div id="mgrRaffleOut" class="copy-hint" style="margin-top:8px;line-height:1.6"></div>' +
       '</div>' +
+      '<div class="mgr-card" id="mgrStellarBox" style="margin-top:18px">' +
+        '<span class="eyebrow">Results proof</span>' +
+        '<h3 style="margin-top:8px;font-size:20px">Anchor winners on Stellar testnet</h3>' +
+        '<p class="sub" style="margin-top:6px">Writes a permanent record of this campaign’s approved winners to the Stellar testnet (a signed ManageData transaction from the site’s anchor account). Anyone can verify it on the Stellar explorer.</p>' +
+        '<div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px;align-items:center">' +
+          '<button class="btn btn-sienna btn-sm" id="mgrStellarBtn" type="button">Anchor on Stellar testnet</button>' +
+          '<span class="copy-hint" id="mgrStellarState" style="margin:0"></span>' +
+        '</div>' +
+        '<div class="msg" id="mgrStellarMsg" style="margin-top:8px"></div>' +
+        '<div id="mgrStellarOut" class="copy-hint" style="margin-top:8px;line-height:1.7"></div>' +
+      '</div>' +
       '<div id="mgrAdminTable"></div>';
     document.getElementById("mgrAdminBack").addEventListener("click", () => { showMgrView("list"); mgrLoadCampaigns(); });
     document.getElementById("mgrAdminRefresh").addEventListener("click", () => loadAdminClaims({ soft: true }));
@@ -11107,6 +11118,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     document.getElementById("mgrAdminCsv").addEventListener("click", exportClaimsCsv);
     document.getElementById("mgrAdminXls").addEventListener("click", exportClaimsSheet);
     document.getElementById("mgrRaffleBtn").addEventListener("click", mgrRaffle);
+    document.getElementById("mgrStellarBtn").addEventListener("click", mgrStellarAnchor);
     document.getElementById("mgrRaffleCopyBtn").addEventListener("click", async () => {
       const txt = "X handle\tWallet\tDiscord\n" + _mgrRaffleLast.map((w) => (w.xHandle || "") + "\t" + String(w.wallet || "") + "\t" + (w.discordUsername ? "@" + w.discordUsername : "")).join("\n");
       if (!txt) return;
@@ -11114,6 +11126,65 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       catch (e) { window.prompt("Copy winners:", txt); }
     });
     await loadAdminClaims();
+    mgrStellarPaint();
+  }
+  function mgrStellarExplorer(tx) { return "https://stellar.expert/explorer/testnet/tx/" + encodeURIComponent(tx); }
+  function mgrStellarPaint() {
+    const camp = mgrState.adminCampaign || {};
+    const btn = document.getElementById("mgrStellarBtn");
+    const state = document.getElementById("mgrStellarState");
+    const out = document.getElementById("mgrStellarOut");
+    if (!btn) return;
+    if (camp.stellarTx) {
+      btn.textContent = "Re-anchor on Stellar testnet";
+      if (state) state.textContent = camp.stellarAnchoredAt ? ("Anchored " + shortDate(camp.stellarAnchoredAt)) : "Anchored";
+      if (out) out.innerHTML = 'Results anchored on Stellar testnet · <a href="' + esc(mgrStellarExplorer(camp.stellarTx)) + '" target="_blank" rel="noopener" style="text-decoration:underline">' + esc(camp.stellarTx) + '</a>' + (camp.stellarHash ? '<br>Commitment (SHA-256): <span class="mono">' + esc(camp.stellarHash) + '</span>' : '');
+    } else {
+      btn.textContent = "Anchor on Stellar testnet";
+      if (state) state.textContent = "";
+      if (out) out.innerHTML = "";
+    }
+  }
+  async function mgrStellarAnchor() {
+    const camp = mgrState.adminCampaign;
+    if (!camp || !camp.id) return;
+    const msg = document.getElementById("mgrStellarMsg");
+    const btn = document.getElementById("mgrStellarBtn");
+    if (msg) { msg.textContent = ""; msg.className = "msg"; }
+    const wasAnchored = !!camp.stellarTx;
+    if (btn) { btn.disabled = true; btn.textContent = "Anchoring on Stellar testnet…"; }
+    try {
+      const res = await fetch("/api/stellar-anchor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaignId: camp.id, token: mgrToken(), reanchor: wasAnchored })
+      });
+      let r = null;
+      try { r = await res.json(); } catch (e) { r = null; }
+      if (!r || !r.ok) {
+        const err = (r && r.code === "not_configured")
+          ? "Stellar anchoring is not configured yet (STELLAR_SECRET is missing in the Vercel project)."
+          : ((r && r.error) || "Couldn’t anchor results on Stellar.");
+        if (msg) { msg.className = "msg show err"; msg.textContent = err; }
+        return;
+      }
+      if (r.stored === false) {
+        if (msg) { msg.className = "msg show err"; msg.textContent = "Transaction sent on Stellar testnet, but saving it to the campaign failed (" + (r.storeError || "backend error") + "). Update Code.gs and redeploy, then anchor again."; }
+        const out = document.getElementById("mgrStellarOut");
+        if (out) out.innerHTML = 'Tx: <a href="' + esc(mgrStellarExplorer(r.txHash)) + '" target="_blank" rel="noopener" style="text-decoration:underline">' + esc(r.txHash) + '</a>';
+        return;
+      }
+      const patch = { stellarTx: r.txHash, stellarAnchoredAt: r.anchoredAt || "", stellarHash: r.hash || "" };
+      mgrState.adminCampaign = Object.assign({}, camp, patch);
+      const inList = (mgrState.campaigns || []).find((c) => c.id === camp.id);
+      if (inList) Object.assign(inList, patch);
+      if (msg) { msg.className = "msg show ok"; msg.textContent = r.alreadyAnchored ? "Already anchored on Stellar testnet." : "Results anchored on Stellar testnet."; }
+      mgrStellarPaint();
+    } catch (e) {
+      if (msg) { msg.className = "msg show err"; msg.textContent = "Couldn’t reach the anchor service. Please try again."; }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = (mgrState.adminCampaign && mgrState.adminCampaign.stellarTx) ? "Re-anchor on Stellar testnet" : "Anchor on Stellar testnet"; }
+    }
   }
   let _mgrRaffleLast = [];
   async function mgrRaffle() {
@@ -11377,6 +11448,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
       if (r.campaign) mgrState.adminCampaign = Object.assign({}, camp, r.campaign);
       mgrState.adminClaims = r.claims || [];
       if (opts.soft) mgrPatchAllRows(); else renderAdminClaims();
+      try { mgrStellarPaint(); } catch (eS) {}
     } catch (e) {
       mgrMsg("mgrAdminMsg", (e && e.message) || "Couldn’t load claims.");
     }
@@ -11735,7 +11807,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
 
   function cpCampaignSig(c) {
     if (!c) return "";
-    return JSON.stringify([c.name, c.description, c.logo, c.xUrl, c.status, c.endAt, c.reqMin, c.reqPoints, c.reqContract, c.reqChain, c.solMint, c.reqBurn, c.reqBurnPct, c.gtdCount, c.fcfsCount, c.gtdMin, c.fcfsMin, c.gtdUsed, c.fcfsUsed, c.totalClaims, c.discordGuildId, c.tasks]);
+    return JSON.stringify([c.name, c.description, c.logo, c.xUrl, c.status, c.endAt, c.reqMin, c.reqPoints, c.reqContract, c.reqChain, c.solMint, c.reqBurn, c.reqBurnPct, c.gtdCount, c.fcfsCount, c.gtdMin, c.fcfsMin, c.gtdUsed, c.fcfsUsed, c.totalClaims, c.discordGuildId, c.tasks, c.stellarTx, c.stellarAnchoredAt, c.stellarHash]);
   }
   function cpPaintHeader() {
     const c = cp.camp; if (!c) return;
@@ -11816,6 +11888,16 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     if (m === "both") return "EVM / Solana";
     return "Robinhood Chain";
   }
+  function cpStellarHtml(c) {
+    if (!c || !c.stellarTx) return "";
+    const url = "https://stellar.expert/explorer/testnet/tx/" + encodeURIComponent(c.stellarTx);
+    return '<div class="verify-box" id="cpStellarAnchor" style="margin-bottom:14px">' +
+      '<span class="tier-badge" style="background:rgba(200,255,0,.12);color:#c8ff00">Stellar testnet</span>' +
+      '<p style="margin-top:10px;font-size:14px">Results anchored on Stellar testnet' + (c.stellarAnchoredAt ? ' · ' + esc(fmtShort(c.stellarAnchoredAt)) : '') + '.</p>' +
+      '<p style="margin-top:6px;word-break:break-all"><a href="' + esc(url) + '" target="_blank" rel="noopener" style="text-decoration:underline" class="mono">' + esc(c.stellarTx) + '</a></p>' +
+      (c.stellarHash ? '<p class="copy-hint" style="margin-top:6px;word-break:break-all">Winners commitment (SHA-256): ' + esc(c.stellarHash) + '</p>' : '') +
+      '</div>';
+  }
   function renderCampaign() {
     const c = cp.camp;
     const title = document.getElementById("cpTitle");
@@ -11873,7 +11955,8 @@ window.addEventListener("pageshow", () => taskCountdownRun());
             '<div><span>Winners</span><b>' + esc(cpWinnersLabel(c)) + '</b></div>' +
             '<div><span>Blockchain</span><b>' + esc(cpChainLabel(c)) + '</b></div>' +
           '</div>' +
-        '</div>';
+        '</div>' +
+        cpStellarHtml(c);
       if (aside) aside.innerHTML = '<div class="side-card"><span class="eyebrow">Requirements</span><h3 style="margin-top:10px">' + esc(c.name) + '</h3>' + cpReqText(c) + '</div>';
       return;
     }
@@ -11883,6 +11966,7 @@ window.addEventListener("pageshow", () => taskCountdownRun());
     cp.chain = chainMode === "solana" ? "solana" : "evm";
     if (body) {
       body.innerHTML =
+        cpStellarHtml(c) +
         '<div class="step-block" id="cpStepWallet">' +
           '<span class="step-label">' + (noReq ? "Step 01 — Your wallet" : "Step 01 — Verify your wallet") + '</span>' +
           '<h3>' + (noReq ? "Which wallet is claiming?" : "Which wallet holds the requirement?") + '</h3>' +

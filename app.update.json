@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-25-flip3d-2",
-  "notes": "3D flip games: wallet required, fullscreen game, wheel and card rewards fixed.",
-  "updated": "2026-12-25"
+  "version": "2026-12-28-stellar-anchor-1",
+  "notes": "Campaign results can be anchored on Stellar testnet (ManageData tx) and verified from the campaign page.",
+  "updated": "2026-12-28"
 }
