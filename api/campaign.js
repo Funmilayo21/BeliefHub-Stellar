@@ -7,7 +7,25 @@ const SITE = "https://beliefnft.site";
 const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const BOT_UA = /whatsapp|discordbot|twitterbot|telegrambot|slackbot|facebookexternalhit|facebot|linkedinbot|embedly|pinterest|redditbot|skypeuripreview|vkshare|w3c_validator|googlebot|bingbot|applebot|curl|wget|python-requests|axios|node-fetch/i;
-const isBot = (req) => BOT_UA.test(String((req.headers && (req.headers["user-agent"] || req.headers["User-Agent"])) || ""));
+const getHeader = (req, name) => {
+  const h = (req && req.headers) || {};
+  const v = h[name.toLowerCase()] != null ? h[name.toLowerCase()] : h[name];
+  return Array.isArray(v) ? v.join(",") : String(v || "");
+};
+// Real browser navigations carry Fetch Metadata headers; link-preview fetchers do not.
+const isBrowserNav = (req) => {
+  const mode = getHeader(req, "sec-fetch-mode").toLowerCase();
+  const dest = getHeader(req, "sec-fetch-dest").toLowerCase();
+  const accept = getHeader(req, "accept").toLowerCase();
+  return mode === "navigate" || dest === "document" || (mode !== "" && accept.includes("text/html"));
+};
+// WhatsApp in-app browser UAs look like a full mobile browser UA with "WhatsApp" in it.
+// The WhatsApp link-preview fetcher is bare ("WhatsApp/2.x A") with no Mozilla/Mobile.
+const isWhatsAppInApp = (ua) => /whatsapp/i.test(ua) && /Mozilla\//i.test(ua) && /(Android|iPhone|iPad|Mobile)/i.test(ua) && !/bot|preview|facebookexternalhit/i.test(ua);
+const isBot = (req) => {
+  const ua = getHeader(req, "user-agent");
+  return BOT_UA.test(ua) && !isBrowserNav(req) && !isWhatsAppInApp(ua);
+};
 
 // Serve the app shell at the clean URL (/c/<slug>) for real browsers.
 let _indexHtml = null;
@@ -26,6 +44,7 @@ async function serveApp(res) {
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+  res.setHeader("Vary", "User-Agent");
   if (_indexHtml) { res.status(200).send(_indexHtml); return; }
   res.writeHead(302, { Location: "/" });
   res.end();
@@ -60,13 +79,16 @@ module.exports = async (req, res) => {
     ? (SITE + "/api/campaign-image?slug=" + encodeURIComponent(camp.slug || slug) + "&v=" + encodeURIComponent(String(camp.updatedAt || "").slice(0, 19)))
     : (SITE + "/icon-512.png");
   const url = SITE + "/c/" + encodeURIComponent(camp.slug || slug);
-  const target = "/c/" + encodeURIComponent(camp.slug || slug);
+  // Preview fallback points at the app hash route (/#c/<slug>) so a mis-detected
+  // client lands in the app instead of looping on the same clean URL.
+  const target = SITE + "/#c/" + encodeURIComponent(camp.slug || slug);
   const title = name + " — BELIEF Giveaway";
   const logoUrl = String(camp.logo || "").trim();
   const isDirectImage = /^https?:\/\//i.test(logoUrl);
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
+  res.setHeader("Vary", "User-Agent");
   res.status(200).send(`<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">

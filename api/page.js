@@ -66,7 +66,25 @@ const PAGES = {
 };
 
 const BOT_UA = /whatsapp|discordbot|twitterbot|telegrambot|slackbot|facebookexternalhit|facebot|linkedinbot|embedly|pinterest|redditbot|skypeuripreview|vkshare|w3c_validator|googlebot|bingbot|applebot|curl|wget|python-requests|axios|node-fetch/i;
-const isBot = (req) => BOT_UA.test(String((req.headers && (req.headers["user-agent"] || req.headers["User-Agent"])) || ""));
+const getHeader = (req, name) => {
+  const h = (req && req.headers) || {};
+  const v = h[name.toLowerCase()] != null ? h[name.toLowerCase()] : h[name];
+  return Array.isArray(v) ? v.join(",") : String(v || "");
+};
+// Real browser navigations carry Fetch Metadata headers; link-preview fetchers do not.
+const isBrowserNav = (req) => {
+  const mode = getHeader(req, "sec-fetch-mode").toLowerCase();
+  const dest = getHeader(req, "sec-fetch-dest").toLowerCase();
+  const accept = getHeader(req, "accept").toLowerCase();
+  return mode === "navigate" || dest === "document" || (mode !== "" && accept.includes("text/html"));
+};
+// WhatsApp in-app browser UAs look like a full mobile browser UA with "WhatsApp" in it.
+// The WhatsApp link-preview fetcher is bare ("WhatsApp/2.x A") with no Mozilla/Mobile.
+const isWhatsAppInApp = (ua) => /whatsapp/i.test(ua) && /Mozilla\//i.test(ua) && /(Android|iPhone|iPad|Mobile)/i.test(ua) && !/bot|preview|facebookexternalhit/i.test(ua);
+const isBot = (req) => {
+  const ua = getHeader(req, "user-agent");
+  return BOT_UA.test(ua) && !isBrowserNav(req) && !isWhatsAppInApp(ua);
+};
 
 const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -87,6 +105,7 @@ async function serveApp(res) {
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+  res.setHeader("Vary", "User-Agent");
   if (_indexHtml) { res.status(200).send(_indexHtml); return; }
   res.writeHead(302, { Location: "/" });
   res.end();
@@ -95,7 +114,10 @@ async function serveApp(res) {
 module.exports = async (req, res) => {
   const key = String((req.query && (req.query.p || req.query.page)) || "").trim().toLowerCase();
   const page = PAGES[key] || PAGES.claim;
-  const target = SITE + "/" + encodeURIComponent(key || "claim");
+  const cleanUrl = SITE + "/" + encodeURIComponent(key || "claim");
+  // Preview fallback points at the app hash route so a mis-detected client lands in the app
+  // instead of looping on the same clean URL.
+  const target = SITE + "/#" + encodeURIComponent(key || "claim");
   const image = SITE + page.image;
 
   // Humans: serve the app right here at the clean path (/swap, /flip ...).
@@ -110,12 +132,12 @@ module.exports = async (req, res) => {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(page.title)}</title>
 <meta name="description" content="${esc(page.desc)}">
-<link rel="canonical" href="${esc(target)}">
+<link rel="canonical" href="${esc(cleanUrl)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="BELIEF">
 <meta property="og:title" content="${esc(page.title)}">
 <meta property="og:description" content="${esc(page.desc)}">
-<meta property="og:url" content="${esc(target)}">
+<meta property="og:url" content="${esc(cleanUrl)}">
 <meta property="og:image" content="${esc(image)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -133,6 +155,7 @@ module.exports = async (req, res) => {
 </div></body></html>`;
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=300, s-maxage=600");
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
+  res.setHeader("Vary", "User-Agent");
   res.status(200).send(html);
 };
